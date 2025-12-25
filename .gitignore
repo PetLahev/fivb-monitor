@@ -277,3 +277,5 @@ static/flags/NIG.svg
 static/flags/PAR.svg
 static/flags/PHI.svg
 static/flags/TOG.svg
+.env.stats
+stats/__pycache__/vis_client.cpython-314.pyc
