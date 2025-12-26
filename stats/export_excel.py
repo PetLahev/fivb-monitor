@@ -227,19 +227,17 @@ def main():
         "season", "no_tournament", "tournament_code", "tournament_name", "tournament_type", "type_label", "tournament_gender",
         "no_match", "no_in_tournament", "local_date", "local_time",
         "round_phase", "round_code", "round_name", "round_bracket",
-
         "our_team_key", "our_team_name",
         "opp_team_key", "opp_team_name",
-
         "match_points_for", "match_points_against",
         "pts_for_set1", "pts_against_set1",
         "pts_for_set2", "pts_against_set2",
         "pts_for_set3", "pts_against_set3",
-
-        "court"
+        "court",
+        "cze_win"
     ])
 
-    years_param = (list(tuple(years)),)
+    years_param = (years,)
 
     sql_tournaments = WITH_BLOCK + """
 SELECT
@@ -392,7 +390,29 @@ SELECT
   CASE WHEN me.team_a_key = c.team_key THEN me.pts_a_set3 ELSE me.pts_b_set3 END AS pts_for_set3,
   CASE WHEN me.team_a_key = c.team_key THEN me.pts_b_set3 ELSE me.pts_a_set3 END AS pts_against_set3,
 
-  me.court
+  me.court,
+
+  -- CZE win flag: 1 win, 0 loss, -1 undefined/forfeit (0:0 or NULL)
+  CASE
+    WHEN
+      (CASE WHEN me.team_a_key = c.team_key THEN me.match_points_a ELSE me.match_points_b END) IS NULL
+      OR
+      (CASE WHEN me.team_a_key = c.team_key THEN me.match_points_b ELSE me.match_points_a END) IS NULL
+      OR
+      (
+        (CASE WHEN me.team_a_key = c.team_key THEN me.match_points_a ELSE me.match_points_b END) = 0
+        AND
+        (CASE WHEN me.team_a_key = c.team_key THEN me.match_points_b ELSE me.match_points_a END) = 0
+      )
+    THEN -1
+    WHEN
+      (CASE WHEN me.team_a_key = c.team_key THEN me.match_points_a ELSE me.match_points_b END)
+      >
+      (CASE WHEN me.team_a_key = c.team_key THEN me.match_points_b ELSE me.match_points_a END)
+    THEN 1
+    ELSE 0
+  END AS cze_win
+
 FROM matches_enriched me
 JOIN cze_teams_core c
   ON c.season = me.season AND c.no_tournament = me.no_tournament
