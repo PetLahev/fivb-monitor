@@ -48,6 +48,7 @@ class BeachTournamentRef:
 
 @dataclass(frozen=True)
 class BeachTeam:
+    fivb_team_no: Optional[int]
     no_player1: Optional[int]
     no_player2: Optional[int]
     name: str
@@ -149,7 +150,7 @@ def q_get_beach_team_list(no_tournament: int) -> str:
     xml = (
         "<Requests>"
         "<Request Type='GetBeachTeamList' "
-        "Fields='NoPlayer1 NoPlayer2 Name Rank Player1FederationCode Status'>"
+        "Fields='No NoPlayer1 NoPlayer2 Name Rank Player1FederationCode Status'>"
         f"<Filter NoTournament='{no_tournament}'/>"
         "</Request>"
         "</Requests>"
@@ -257,17 +258,23 @@ def map_status_from_xml(node: ET.Element) -> str:
     logger.warning(f"Unrecognized team status from VIS: {raw!r}, mapping to 'Unknown'")
     return "Unknown"
 
+def _to_int(s: Optional[str]) -> Optional[int]:
+    if s is None:
+        return None
+    s = s.strip()
+    return int(s) if s.isdigit() else None
+
 def parse_teams(root: ET.Element) -> List[BeachTeam]:
     teams: List[BeachTeam] = []
     for node in root.findall(".//BeachTeam"):
+        team_no = _to_int(node.attrib.get("No"))
+        no1 = _to_int(node.attrib.get("NoPlayer1"))
+        no2 = _to_int(node.attrib.get("NoPlayer2"))
+
         name = node.attrib.get("Name", "")
         rank = node.attrib.get("Rank")
         rank_i = int(rank) if rank and rank.isdigit() else None
-        p1 = node.attrib.get("NoPlayer1")
-        p2 = node.attrib.get("NoPlayer2")
-        no1 = int(p1) if p1 and p1.isdigit() else None
-        no2 = int(p2) if p2 and p2.isdigit() else None
-
+        
         cc = node.attrib.get("Player1FederationCode")
         if not cc:
             cc = node.attrib.get("CountryCode") or node.attrib.get("NF")
@@ -280,6 +287,7 @@ def parse_teams(root: ET.Element) -> List[BeachTeam]:
 
         teams.append(
             BeachTeam(
+                fivb_team_no=team_no,
                 no_player1=no1,
                 no_player2=no2,
                 name=name,
@@ -291,9 +299,7 @@ def parse_teams(root: ET.Element) -> List[BeachTeam]:
     return teams
 
 def dedupe_teams(team_list: List["BeachTeam"]) -> List["BeachTeam"]:
-    """Keeps unique teams based on the players' numbers (no_player1, no_player2),
-    prefers the withdrawn statuses before registered."""
-    by_key: Dict[Tuple[Optional[int], Optional[int]], BeachTeam] = {}
+    by_key: Dict[tuple, BeachTeam] = {}
 
     priority = {
         "Unknown": 4,
@@ -304,14 +310,26 @@ def dedupe_teams(team_list: List["BeachTeam"]) -> List["BeachTeam"]:
     }
 
     for t in team_list:
-        key = (t.no_player1, t.no_player2)
-        if key not in by_key:
-            by_key[key] = t
+        n1 = t.no_player1
+        n2 = t.no_player2
+
+        is_placeholder = (n1 in (None, 0)) and (n2 in (None, 0))
+
+        if is_placeholder:
+            # distinguish multiple ???/??? using VIS team id when available
+            if t.fivb_team_no is not None:
+                key = ("placeholder", t.fivb_team_no)
+            else:
+                key = ("placeholder", id(t))
         else:
-            if priority.get(t.status, 0) > priority.get(by_key[key].status, 0):
-                by_key[key] = t
+            key = ("players", n1, n2)
+
+        existing = by_key.get(key)
+        if existing is None or priority.get(t.status, 0) > priority.get(existing.status, 0):
+            by_key[key] = t
 
     return list(by_key.values())
+
 
 def notify_error(msg: str):
     webhook = os.getenv("DISCORD_WEBHOOK_URL") or os.getenv("SLACK_WEBHOOK_URL")
@@ -388,6 +406,7 @@ class FIVBService:
             return []
 
         teams = parse_teams(root)
+        print("RAW teams:", len(teams), "sample keys:", [(t.fivb_team_no, t.no_player1, t.no_player2) for t in teams[:5]])
         return dedupe_teams(teams)
 
     def run(self, year: int) -> List[EventTeamsSnapshot]:
@@ -455,7 +474,7 @@ def main():
                 output_lines.append(sub_header)
 
                 for t in teams:
-                    line = f"    [{t.status}] {t.name} (rank={t.rank}, players={t.no_player1}/{t.no_player2})"
+                    line = f"    [{t.status}] No={t.fivb_team_no} {t.name} (rank={t.rank}, players={t.no_player1}/{t.no_player2})"
                     print(line)
                     output_lines.append(line)
 

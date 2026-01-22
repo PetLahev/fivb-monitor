@@ -102,6 +102,10 @@ class Storage:
         Prefers the id of a player from FIVB (NoPlayerX).
         If doesn't exist, let's find her/him according to name (no unique constraint; like best-effort).
         """
+        # VIS placeholder -> treat as unknown
+        if fivb_no == 0:
+            fivb_no = None
+        
         if fivb_no is not None:
             cur.execute(
                 """
@@ -126,11 +130,16 @@ class Storage:
         return cur.fetchone()["player_id"]
 
     def _ensure_distinct_players(self, cur, p1_id: int, p2_id: int,
+                             no1: Optional[int], no2: Optional[int],
                              fallback_name: str | None = None) -> tuple[int, int]:
         if p1_id != p2_id:
             return p1_id, p2_id
 
-        # create unique placeholder for a player
+        # if both are unknown placeholders (VIS uses 0/0), keep them equal -> do NOT create new player
+        if (no1 in (None, 0)) and (no2 in (None, 0)):
+            return p1_id, p2_id
+
+        # otherwise create unique placeholder
         placeholder_name = fallback_name or "Unknown"
         cur.execute("INSERT INTO player (name) VALUES (%s) RETURNING player_id;", (placeholder_name,))
         new_p2 = cur.fetchone()["player_id"]
@@ -210,12 +219,27 @@ class Storage:
 
                             for team in teams:
                                 # Players
-                                p1_id = self.upsert_player(cur, team.no_player1, None)  # name of the players doesn't need to be in API
-                                p2_id = self.upsert_player(cur, team.no_player2, None)
+                                u1 = team.no_player1 in (None, 0)
+                                u2 = team.no_player2 in (None, 0)
 
-                                # make sure they are distinct
+                                # pro ???/??? potřebujeme DVA různé hráče (kvůli DB constraintu),
+                                # ale stabilní napříč běhy -> lookup podle jména
+                                if u1 and u2:
+                                    name1 = "??? (A)"
+                                    name2 = "??? (B)"
+                                else:
+                                    name1 = "???" if u1 else None
+                                    name2 = "???" if u2 else None
+
+                                p1_id = self.upsert_player(cur, team.no_player1, name1)
+                                p2_id = self.upsert_player(cur, team.no_player2, name2)
+
                                 fallback = team.name or "Unknown"
-                                p1_id, p2_id = self._ensure_distinct_players(cur, p1_id, p2_id, fallback_name=fallback)
+                                p1_id, p2_id = self._ensure_distinct_players(
+                                    cur, p1_id, p2_id,
+                                    team.no_player1, team.no_player2,
+                                    fallback_name=fallback
+                                )
                                 
                                 # Team
                                 team_id = self.upsert_team(
