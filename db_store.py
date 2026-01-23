@@ -218,21 +218,15 @@ class Storage:
                                 continue
 
                             for team in teams:
+                                # Skip VIS placeholder teams like ???/??? (NoPlayer1=0, NoPlayer2=0)
+                                no1 = team.no_player1 or 0
+                                no2 = team.no_player2 or 0
+                                if no1 == 0 or no2 == 0:
+                                    continue
+                                
                                 # Players
-                                u1 = team.no_player1 in (None, 0)
-                                u2 = team.no_player2 in (None, 0)
-
-                                # pro ???/??? potřebujeme DVA různé hráče (kvůli DB constraintu),
-                                # ale stabilní napříč běhy -> lookup podle jména
-                                if u1 and u2:
-                                    name1 = "??? (A)"
-                                    name2 = "??? (B)"
-                                else:
-                                    name1 = "???" if u1 else None
-                                    name2 = "???" if u2 else None
-
-                                p1_id = self.upsert_player(cur, team.no_player1, name1)
-                                p2_id = self.upsert_player(cur, team.no_player2, name2)
+                                p1_id = self.upsert_player(cur, team.no_player1, None)
+                                p2_id = self.upsert_player(cur, team.no_player2, None)
 
                                 fallback = team.name or "Unknown"
                                 p1_id, p2_id = self._ensure_distinct_players(
