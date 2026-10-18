@@ -5,12 +5,15 @@ import os
 import re
 import argparse
 from typing import List, Tuple
+from pathlib import Path
+from dotenv import load_dotenv
 
 import psycopg2
 import psycopg2.extras
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 def parse_years_arg(years: str) -> List[int]:
     years = years.strip()
@@ -27,7 +30,7 @@ def parse_years_arg(years: str) -> List[int]:
 
 
 def get_db_conn():
-    dsn = os.getenv("DATABASE_URL_STATS", "postgresql://postgres:postgres@localhost:5432/fivb_stats")
+    dsn = os.environ["DATABASE_URL_STATS"]
     return psycopg2.connect(dsn, cursor_factory=psycopg2.extras.DictCursor)
 
 

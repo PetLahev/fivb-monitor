@@ -5,7 +5,7 @@ import psycopg2.extras
 
 def db():
     # separate env, not messing with the fivb_monitor
-    url = os.getenv("DATABASE_URL_STATS", "postgresql://postgres:postgres@localhost:5432/fivb_stats")
+    url = os.environ["DATABASE_URL_STATS"]
     return psycopg2.connect(url, cursor_factory=psycopg2.extras.DictCursor)
 
 def replace_season(conn, season: int, tournaments, rankings, matches):

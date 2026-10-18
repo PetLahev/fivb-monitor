@@ -138,6 +138,17 @@ def q_get_event_list(start: date, end: date) -> str:
     )
     return _build_url(xml)
 
+def q_get_beach_tournament_list_by_event(no_event: int) -> str:
+    xml = (
+        "<Requests>"
+        "<Request Type='GetBeachTournamentList' "
+        "Fields='No NoEvent Code Name Title Gender Type Status StartDateQualification StartDateMainDraw'>"
+        f"<Filter NoEvent='{no_event}'/>"
+        "</Request>"
+        "</Requests>"
+    )
+    return _build_url(xml)
+
 def q_get_event(no: int) -> str:
     xml = (
         "<Requests>"
@@ -232,6 +243,22 @@ def parse_event_tournaments(root: ET.Element) -> List[BeachTournamentRef]:
             _collect_from_event_node(inner_root)
         except ET.ParseError:
             continue
+
+    return refs
+
+def parse_beach_tournament_list(root: ET.Element) -> List[BeachTournamentRef]:
+    refs: List[BeachTournamentRef] = []
+    gender_map = {"0": "M", "1": "W"}
+
+    for bt in root.findall(".//BeachTournament"):
+        tno = _to_int(bt.attrib.get("No"))
+        if not tno:
+            continue
+
+        gender_raw = bt.attrib.get("Gender")
+        gender = gender_map.get(gender_raw, gender_raw)
+
+        refs.append(BeachTournamentRef(tournament_no=tno, gender=gender))
 
     return refs
 
@@ -394,7 +421,18 @@ class FIVBService:
         url = q_get_event(event_no)
         self._track()
         root = self.client.get_xml(url)
-        return parse_event_tournaments(root)
+        print("RAW XML:", ET.tostring(root)[:500])
+        refs = parse_event_tournaments(root)
+
+        if refs:
+            return refs
+
+        logger.info(f"(event {event_no}) GetEvent returned no BeachTournament, trying GetBeachTournamentList fallback")
+        url = q_get_beach_tournament_list_by_event(event_no)
+        self._track()
+        root = self.client.get_xml(url)
+        print("FALLBACK RAW XML:", ET.tostring(root)[:2000])
+        return parse_beach_tournament_list(root)
 
     def fetch_teams_for_tournament(self, tournament_no: int) -> List[BeachTeam]:
         """Fetch all teams for the tournament and dedupe by status priority."""
@@ -456,19 +494,21 @@ def main():
         )
         svc = FIVBService(client, max_requests_per_run=args.max_requests)
 
-        snapshots = svc.run(args.year)
+        #snapshots = svc.run(args.year)
+        test_events = [1778, 1779]
 
         # Output to console and file
         output_lines = []
 
-        for snap in snapshots:
-            ev = snap.event
-            header = f"\nEvent {ev.no} | {ev.code} | {ev.name} | {ev.start_date} → {ev.end_date}"
-            print(header)
-            output_lines.append(header)
+        for ev in test_events:
+            print(f"\n=== EVENT {ev} ===")
 
-            for tref in snap.tournaments:
-                teams = snap.teams_by_tournament.get(tref.tournament_no, [])
+            tournaments = svc.fetch_event_tournaments(ev)
+            print("TOURNAMENTS:", tournaments)
+
+            for tref in tournaments:
+                teams = svc.fetch_teams_for_tournament(t.tournament_no)
+                print(f"  Tournament {t.tournament_no}: {len(teams)} teams")
                 sub_header = f"  Tournament {tref.tournament_no} ({tref.gender or '?'}) — teams: {len(teams)}"
                 print(sub_header)
                 output_lines.append(sub_header)
@@ -478,8 +518,8 @@ def main():
                     print(line)
                     output_lines.append(line)
 
-        store = Storage()  # takes DATABASE_URL/PG* variables, otherwise local defaults
-        store.persist_snapshots(snapshots, run_date=date.today())
+        # store = Storage()  # takes DATABASE_URL/PG* variables, otherwise local defaults
+        # store.persist_snapshots(snapshots, run_date=date.today())
         print("✅ Saved in the DB.")
     except Exception as e:
         msg = f"❌ Scraper crashed: {e}"

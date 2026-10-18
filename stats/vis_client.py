@@ -5,17 +5,15 @@ import os
 import time
 import random
 from dataclasses import dataclass
-from typing import Optional, Dict, Any, List
+from pathlib import Path
+from typing import Optional, List
 from urllib.parse import quote
 
 import requests
 import xml.etree.ElementTree as ET
-
-import os
 from dotenv import load_dotenv
 
-if os.path.exists(".env.stats"):
-    load_dotenv(".env.stats")
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 @dataclass
 class VisConfig:

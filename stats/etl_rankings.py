@@ -6,11 +6,14 @@ import re
 import argparse
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
+from pathlib import Path
+from dotenv import load_dotenv
 
 import psycopg2
 import psycopg2.extras
 
 from vis_client import VisClient
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 # --- helpers ---
 
@@ -44,7 +47,7 @@ def to_num(v: Optional[str]) -> Optional[float]:
         return None
 
 def get_db_conn():
-    dsn = os.getenv("DATABASE_URL_STATS", "postgresql://postgres:postgres@localhost:5432/fivb_stats")
+    dsn = os.environ["DATABASE_URL_STATS"]
     return psycopg2.connect(dsn, cursor_factory=psycopg2.extras.DictCursor)
 
 def fetch_tournaments_for_season(conn, season: int) -> List[int]:

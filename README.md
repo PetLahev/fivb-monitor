@@ -1,90 +1,149 @@
-# FIVB Withdrawn Teams Monitor
+# FIVB Monitor & Beach Volleyball Statistics
 
-This project automatically monitors upcoming FIVB beach‑volleyball
-tournaments, tracks team withdrawals, stores historical snapshots, and
-exposes the data via a web UI and JSON API.
+This repository contains two related tools hosted at **https://fivb.cz**:
 
-## How it Works
+1. **Withdrawn Teams Monitor** — automatically checks upcoming FIVB beach-volleyball tournaments, records team snapshots and withdrawals, and serves a web UI and JSON API.
+2. **Statistics Manager** — manually imports historical FIVB VIS tournament, ranking, and match data into a separate PostgreSQL database and produces Excel workbooks through a password-protected administration page.
 
-### 1. FIVB VIS SDK
+> **Deployment status (18 October 2026):** The statistics administration page is running at `https://fivb.cz/stats`; the full import and Excel export were successfully tested. This README deliberately does **not** contain any real passwords, private keys, or database connection strings with credentials.
 
-The scraper queries the official **FIVB VIS XML API**: -
-`GetEventList` - `GetEvent` - `GetBeachTeamList`
+## 1. Hosting and application
 
-It fetches all upcoming tournaments (rolling 28‑day window), normalizes
-team data, and stores snapshots in PostgreSQL.
+| Item | Value |
+| --- | --- |
+| Provider | Hetzner Cloud, Ubuntu 24.04 LTS |
+| Server | `91.99.24.177` (`fivb-monitor`) |
+| Public website | `https://fivb.cz` |
+| Statistics administration | `https://fivb.cz/stats` (HTTP Basic authentication) |
+| Application directory | `/opt/fivb-monitor` |
+| Python virtual environment | `/opt/fivb-monitor/.venv` |
+| FastAPI entry point | `main:app` |
+| systemd unit | `fivb-monitor.service` |
+| Uvicorn bind address | `127.0.0.1:8000` |
+| Environment file | `/opt/fivb-monitor/.env` |
 
-### 2. Withdrawal Detection Logic
+The service definition is stored at `/etc/systemd/system/fivb-monitor.service`. At the time of deployment, Uvicorn runs as a **single process under `root`** with `WorkingDirectory=/opt/fivb-monitor` and `EnvironmentFile=/opt/fivb-monitor/.env`. This is the *current configuration*, not an ideal long-term security setup.
 
-For each run: - Teams are loaded into `tournament_team_snapshot` with a
-timestamp (`run_date`). - If a team was present in the *previous* run
-but does **not** appear in the new run, the system marks: -
-**withdrawn_at = date of first disappearance**
+### SSH login — current procedure
 
-This produces reliable daily withdrawal tracking.
+Connect as `root` using the **new ED25519 SSH key** stored on the Windows laptop. Password-based root SSH login is disabled (`PermitRootLogin prohibit-password`, also shown by OpenSSH as `without-password`).
 
-### 3. Cron Automation
-
-A cron job runs the scraper **3× daily**:
-
-    python fivb_scraper.py
-
-The year parameter is no longer needed, because the scraper always loads
-upcoming events.
-
-### 4. Hosting (Hetzner)
-
-The system is hosted on a **Hetzner cloud server** (SSH accessible).\
-http://91.99.24.177/
-The app runs via systemd service + uvicorn + FastAPI.
-
-### 5. Logging Into the Server
-
-SSH login uses your private key:
-
-    ssh -i ~/.ssh/hetzner_ed25519 app@91.99.24.177
-
-Example WinSCP setup: - Protocol: **SFTP** - Host: server IP - Username:
-`app` - Authentication: **select private key** - Convert key to PuTTY
-format when prompted.
-
-### 6. Database Access
-
-The server uses PostgreSQL.\
-Login example:
-
-    psql "postgresql://fivb_user:<PASSWORD>@localhost:5432/fivb_monitor"
-
-From VS Code / DBeaver, use: - Host: `127.0.0.1` - User: `postgres` -
-DB: `fivb_monitor`
-
-### 7. Updating the Code on the Server
-
-    ssh app@<SERVER-IP>
-    cd ~/fivb-monitor
-    source .venv/bin/activate
-    git pull
-    sudo systemctl restart fivb-monitor
-
-This reloads the application with the latest code.
-
-### 8. API Description
-
-The project exposes a small JSON API that is intended to be consumed by other services
-(e.g. a tournament front-end like `fivb.12ndr.at`).
-
-All responses are UTF-8 JSON and use ISO date strings (`YYYY-MM-DD`) where applicable.
-
-#### 1. Withdrawn teams by FIVB tournament No
-
-`GET /api/tournament/{fivb_no}/withdrawals`
-
-Example:
-```http
-GET /api/tournament/8136/withdrawals
+```powershell
+ssh -i "$env:USERPROFILE\.ssh\fivb_hetzner_2026" root@91.99.24.177
 ```
-Response example:
-``` json
+
+SFTP / WinSCP: host `91.99.24.177`, port `22`, username `root`, authentication **private key** (`fivb_hetzner_2026`). Keep the private key secure; never upload it to the repository or share it. The SSH key is separate from the PostgreSQL passwords and the `/stats` administrator password.
+
+### Useful server commands
+
+```bash
+cd /opt/fivb-monitor
+systemctl status fivb-monitor.service --no-pager
+journalctl -u fivb-monitor.service -n 100 --no-pager
+```
+
+After editing the FastAPI application:
+
+```bash
+cd /opt/fivb-monitor
+.venv/bin/python -m py_compile main.py stats_admin.py
+systemctl restart fivb-monitor.service
+systemctl status fivb-monitor.service --no-pager
+```
+
+Restarting FastAPI briefly interrupts the website; it does not restart PostgreSQL. Avoid restarting while a `/stats` import is in progress. SSH diagnostics previously used `LogLevel DEBUG3`; ensure the production SSH configuration is returned to `LogLevel INFO` if that diagnostic change remains.
+
+## 2. Environment variables and passwords
+
+The server loads `/opt/fivb-monitor/.env` via systemd. **Never commit or publish `.env`.** It contains credentials for *different accounts with different purposes*:
+
+```dotenv
+# Existing withdrawal monitor database
+DATABASE_URL=postgresql://fivb_user:<MONITOR_DB_PASSWORD>@localhost:5432/fivb_monitor
+
+# Historical statistics database — separate account and password
+DATABASE_URL_STATS=postgresql://fivb_stats_user:<STATS_DB_PASSWORD>@localhost:5432/fivb_stats
+
+# Password-protected statistics administration page
+STATS_ADMIN_USER=admin
+STATS_ADMIN_PASSWORD=<SEPARATE_STRONG_ADMIN_PASSWORD>
+
+# Optional; these paths are the application defaults
+# STATS_DIR=/opt/fivb-monitor/stats
+# STATS_EXPORT_DIR=/opt/fivb-monitor/stats/exports
+```
+
+The values between angle brackets are **placeholders**, not working passwords. When creating a PostgreSQL URL, percent-encode special characters in its password as necessary. `STATS_ADMIN_PASSWORD` is independent of both database passwords and the root SSH password.
+
+Do not show `.env` contents when sharing logs or troubleshooting. If any credential is exposed, rotate it.
+
+## 3. PostgreSQL databases
+
+Both PostgreSQL databases run locally on the Hetzner server and must be kept separate:
+
+| Database | Database role | Purpose |
+| --- | --- | --- |
+| `fivb_monitor` | `fivb_user` | Automatic withdrawal monitoring, snapshots, events, players and teams |
+| `fivb_stats` | `fivb_stats_user` | Historical tournaments, rankings, matches and tournament classification |
+
+The **statistics database has its own password** set when `fivb_stats_user` was created. That password is stored as part of `DATABASE_URL_STATS` in `.env`; the monitor's `DATABASE_URL` must not be changed when working on statistics.
+
+The `fivb_stats` schema was installed using `schema_stats.sql` and contains:
+
+- Tables: `tournament`, `tournament_ranking`, `beach_match`, `tournament_class_override`.
+- View: `v_tournament_class` — groups events into `Core`, `Zonal`, and `Ignore` (with manual classification overrides).
+
+The tables and view belong to `fivb_stats_user`. The schema and Python import logic may evolve; verify that the server's `schema_stats.sql` matches the latest local schema before applying changes.
+
+Read-only checks on the server:
+
+```bash
+sudo -u postgres psql -lqt
+sudo -u postgres psql -d fivb_stats -c '\dt'
+sudo -u postgres psql -d fivb_stats -c '\dv'
+```
+
+For manual application-user connectivity testing (does not print credentials):
+
+```bash
+cd /opt/fivb-monitor/stats
+../.venv/bin/python -c "from etl_tournaments import get_db_conn; c=get_db_conn(); print('PostgreSQL OK'); c.close()"
+```
+
+## 4. Withdrawn Teams Monitor (automatic)
+
+### Data collection
+
+`fivb_scraper.py` queries the FIVB VIS XML API (`GetEventList`, `GetEvent`, `GetBeachTeamList`) for upcoming events in a rolling 28-day window, normalizes teams, and stores timestamped snapshots in `fivb_monitor`.
+
+A team's `withdrawn_at` is determined by its first disappearance relative to the previous crawl. The monitor is scheduled by **cron three times daily** and does not require a year argument:
+
+```bash
+cd /opt/fivb-monitor
+.venv/bin/python fivb_scraper.py
+```
+
+This automatic monitor is separate from the manually initiated Statistics Manager. The production cron schedule should be inspected before modifying it:
+
+```bash
+crontab -l
+```
+
+### Public JSON API
+
+Responses use UTF-8 JSON and ISO date strings where applicable.
+
+**Withdrawals by FIVB tournament number**
+
+```http
+GET /api/tournament/{fivb_no}/withdrawals
+```
+
+Example: `GET /api/tournament/8136/withdrawals`
+
+Illustrative response (IDs and values are examples):
+
+```json
 [
   {
     "team_id": 123,
@@ -95,6 +154,7 @@ Response example:
     "fivb_player2_no": 22222,
     "country_code": "CZE",
     "withdrawn_at": "2025-11-18",
+    "withdrawn_status": "Withdrawn",
     "tournament_id": 10,
     "tournament_fivb_no": 8136,
     "event_id": 5,
@@ -103,82 +163,146 @@ Response example:
   }
 ]
 ```
-withdrawn_at is the first date on which a team disappears from the VIS team list
-compared to the previous crawl run.
-In other words:
-previous day: team was still present
-today: team is missing ⇒ withdrawn_at = today
-last_checked is the last crawl date for this tournament (max crawl_run.run_date)
 
-#### 2. Withdrawn teams by TCODE (MITA2025 / WITA2025)
+`withdrawn_at` records first disappearance from the VIS team list; `last_checked` is the most recent crawl date for that tournament (`MAX(crawl_run.run_date)`).
 
-Some clients (e.g. fivb.12ndr.at) identify tournaments using a short TCODE such as:
-MITA2025 – Men’s event Itapema 2025
-WITA2025 – Women’s event Itapema 2025
+**Withdrawals by TCODE**
 
-The format is:
--   first character: M or W (gender)
--   next three characters: event short code, e.g. ITA
--   remaining characters: year, e.g. 2025
-
-Internally this is mapped to our event code:
-BVB-{EVENT}{YEAR}
-e.g. BVB-ITA2025
-
-Endpoint:
-```
+```http
 GET /api/tcode/{tcode}/withdrawals
 ```
 
-Examples:
-```GET /api/tcode/MITA2025/withdrawals```
-```GET /api/tcode/WITA2025/withdrawals```
+Examples: `/api/tcode/MITA2025/withdrawals` and `/api/tcode/WITA2025/withdrawals`.
 
-The JSON response has exactly the same shape as the tournament/{fivb_no}/withdrawals
-endpoint, including:
--   real FIVB player numbers (fivb_player1_no, fivb_player2_no)
--   internal IDs (team_id, tournament_id, event_id)
--   FIVB event and tournament numbers (event_fivb_no, tournament_fivb_no)
--   withdrawn_at (first disappearance date based on crawl snapshots)
--   last_checked (last crawl date for this tournament)
+TCODE format: `M` or `W` (gender), followed by a three-letter event code and year, e.g. `MITA2025`. The code is mapped internally to an event code such as `BVB-ITA2025`. Response fields match the tournament-number endpoint. Invalid TCODE values return HTTP `400`; missing events/tournaments return `404`.
 
-Error codes:
--   400 – invalid TCODE format (wrong length, missing gender prefix, etc.)
--   404 – event not found for this TCODE, or tournament for the requested gender not found
+The API is defined in `api.py` and included from `main.py` under the `/api` prefix.
 
-Notes: - All **IDs are real FIVB IDs where possible** (team/player
-numbers). - Withdrawn date is computed using the snapshot comparison
-logic described above.
+## 5. Statistics Manager (`/stats`)
 
-### 9. Project Structure
+Open **https://fivb.cz/stats** and log in using the **HTTP Basic** credentials configured with `STATS_ADMIN_USER` and `STATS_ADMIN_PASSWORD`.
 
--   `fivb_scraper.py` --- collects data from VIS API\
--   `db_store.py` --- PostgreSQL persistence layer\
--   `main.py` --- FastAPI app + HTML UI\
--   `api.py` --- JSON API endpoints\
--   `templates/` --- Jinja templates\
--   `static/` --- CSS and country flags\
--   `cronjob` --- scheduled scraper execution
+The web page provides a year input and two actions:
 
-### 10. Country Flags
+- **Import + Excel** — run three FIVB VIS imports, then export the Excel file.
+- **Pouze Excel** — generate a new Excel file from existing `fivb_stats` data, without calling the VIS import scripts.
 
-Flags use local SVG or PNG files stored in:
+The page displays current progress and script output, then enables **Stáhnout Excel** when the export has completed successfully. Outputs are stored in `/opt/fivb-monitor/stats/exports/cze_beach_<YEAR>.xlsx`.
 
-    /static/flags/ISO3.svg
+### Import stages
 
-Displayed as:
+The complete workflow is sequential and runs these scripts:
 
-    CZE  🇨🇿
+```bash
+cd /opt/fivb-monitor/stats
+../.venv/bin/python etl_tournaments.py --years 2025
+../.venv/bin/python etl_rankings.py --years 2025
+../.venv/bin/python etl_matches.py --years 2025 --country CZE
+../.venv/bin/python export_excel.py --years 2025 --out exports/cze_beach_2025.xlsx
+```
 
-------------------------------------------------------------------------
+The web page invokes the same scripts using the server's Python virtual environment and the selected year. Matches are imported from tournaments with Czech participation, including non-Czech matches from those tournaments. The exporter produces a workbook for the selected year, including Czech-team match analysis.
+
+**Verified reference run for 2025** (recorded during the October 2026 local import): 235 tournaments, 4,809 ranking rows, and 5,052 matches from 94 tournaments with Czech participation. Numbers can change when FIVB VIS data changes. A complete web-based import and export subsequently finished successfully on Hetzner.
+
+### Administration endpoints
+
+| Route | Method | Purpose |
+| --- | --- | --- |
+| `/stats` | GET | Password-protected HTML interface |
+| `/stats/run` | POST | Start workflow (`year`, `mode`: `all` or `export`) |
+| `/stats/status` | GET | Current job state and logs |
+| `/stats/download` | GET | Download the most recently completed Excel export |
+
+All four endpoints require HTTP Basic authentication. The implementation is in `stats_admin.py`, registered by `main.py`, with the page in `templates/stats_admin.html`.
+
+### Operational limitations
+
+The administrator is intentionally minimal: one Uvicorn process, one job at a time, and job state/logs kept **in process memory**. It is not a persistent job queue. **Do not restart the FastAPI service during an import** — the background thread can be terminated, and progress state will be lost. Closing or refreshing the browser alone does not stop the import while the server process remains alive. Download availability is tied to the most recently completed job in that process. The page does not keep a permanent history of runs.
+
+Avoid running concurrent CLI imports or scheduled jobs against `fivb_stats` while a web import is active. The separate withdrawal monitor continues to use `fivb_monitor`.
+
+### Troubleshooting
+
+```bash
+# FastAPI status and recent logs
+systemctl status fivb-monitor.service --no-pager
+journalctl -u fivb-monitor.service -n 100 --no-pager
+
+# Check script dependencies
+cd /opt/fivb-monitor
+.venv/bin/python -c "import requests, psycopg2, dotenv, openpyxl; print('Dependencies OK')"
+
+# Check that stats router is registered
+.venv/bin/python -c "from main import app; print([r.path for r in app.routes if r.path.startswith('/stats')])"
+```
+
+If the page fails with HTTP `503`, check that `STATS_ADMIN_USER` and `STATS_ADMIN_PASSWORD` are present in the service environment. A failed ETL step stops the rest of that workflow and should be diagnosed from the displayed logs. Run `Pouze Excel` if only the export needs to be regenerated.
+
+## 6. Updating code on Hetzner
+
+Project root is **`/opt/fivb-monitor`**, not `~/fivb-monitor`. Always make a backup before editing live files, and verify that Git changes do not overwrite production-only `.env` values or server modifications.
+
+Example: upload current Python statistics scripts from a Windows PowerShell in the local repository:
+
+```powershell
+cd C:\Users\petla\Sources\fivb-monitor
+scp .\stats\*.py root@91.99.24.177:/opt/fivb-monitor/stats/
+```
+
+Uploading Python files alone does not update database schema. Coordinate changes to `stats/schema_stats.sql` or `schema_stats.sql` with the actual deployed schema and apply only reviewed migrations.
+
+If updating the FastAPI app, upload the relevant `main.py`, `stats_admin.py`, and HTML template changes, then check imports and restart the service:
+
+```bash
+cd /opt/fivb-monitor
+cp main.py main.py.bak
+.venv/bin/python -m py_compile main.py stats_admin.py
+systemctl restart fivb-monitor.service
+systemctl status fivb-monitor.service --no-pager
+```
+
+The FastAPI service environment is loaded from `/opt/fivb-monitor/.env` by systemd. After changing `.env`, restart the FastAPI service **only when no stats job is running**. The statistics ETL scripts on their own also load the root `.env` file via `python-dotenv`.
+
+## 7. Project structure
+
+```text
+/opt/fivb-monitor/
+├── .env                     # credentials; never commit
+├── .venv/                   # server Python environment
+├── main.py                  # FastAPI routes and HTML UI
+├── api.py                   # withdrawals JSON API
+├── stats_admin.py           # authenticated statistics job manager
+├── fivb_scraper.py          # scheduled VIS withdrawal scraper
+├── db_store.py              # monitoring persistence
+├── db_store_stats.py        # auxiliary statistics DB helper
+├── schema.sql               # withdrawal-monitor schema
+├── schema_stats.sql         # deployed statistics schema
+├── stats/
+│   ├── vis_client.py        # VIS XML HTTP client
+│   ├── etl_tournaments.py
+│   ├── etl_rankings.py
+│   ├── etl_matches.py
+│   ├── export_excel.py
+│   └── exports/             # generated Excel files
+├── templates/
+│   ├── index.html
+│   ├── tournament.html
+│   └── stats_admin.html
+└── static/                  # CSS, flags, assets
+```
+
+Country flags are served from `/static/flags/ISO3.svg`, for example `/static/flags/CZE.svg`.
+
+## 8. Security and maintenance notes
+
+- Treat **SSH root password**, **monitor PostgreSQL password**, **statistics PostgreSQL password**, and **stats administrator password** as **four distinct credentials**.
+- Never commit `.env`, database passwords, private SSH keys, or generated dumps containing secrets. Ensure `.gitignore` excludes `.env` and `.venv`.
+- Publicly accessible HTTP Basic authentication is acceptable only over **HTTPS**; the `/stats` endpoint executes server-side processes, so its password must be strong and unique.
+- A dedicated non-root application service account and a non-root SSH sudo account are recommended improvements; currently the service runs as `root` and SSH password login for `root` is enabled.
+- Restore SSH `LogLevel INFO` after troubleshooting and review SSH password exposure to automated bots. Consider SSH keys and firewall restrictions when convenient.
+- Ubuntu reported pending updates and a restart requirement on 18 October 2026. Schedule maintenance deliberately; do not reboot during an active import.
 
 ## Summary
 
-This service automates FIVB beach volleyball withdrawal‑tracking with: -
-Reliable snapshot‑based change detection\
-- Clean JSON API\
-- Lightweight UI\
-- Full automation on Hetzner via cron and systemd
-
-If you need to extend the API or data model later, the project is ready
-for modular expansion.
+The withdrawal monitor runs automatically; historical statistics are imported **manually** through a password-protected web page. Both features share a FastAPI deployment but use **separate PostgreSQL databases and credentials**, so normal statistics operations do not require changing the withdrawal-monitor database.
