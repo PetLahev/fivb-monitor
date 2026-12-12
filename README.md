@@ -42,7 +42,7 @@ The app runs via systemd service + uvicorn + FastAPI.
 
 SSH login uses your private key:
 
-    ssh -i ~/.ssh/hetzner_ed25519 app@91.99.24.177
+    ssh -v -o IdentitiesOnly=yes -i "$env:USERPROFILE\.ssh\fivb_hetzner_2026" root@91.99.24.177
 
 Example WinSCP setup: - Protocol: **SFTP** - Host: server IP - Username:
 `app` - Authentication: **select private key** - Convert key to PuTTY
