@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="__CSRF_TOKEN__">
+  <title>FIVB – správa statistik</title>
+  <style>
+    body{font:16px system-ui,sans-serif;background:#f5f7fa;color:#1c2734;max-width:900px;margin:45px auto;padding:0 18px}
+    main{background:white;padding:28px;border:1px solid #dde3ea;border-radius:12px}
+    .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+    input,button,a.download{font:inherit;padding:10px 14px;border-radius:7px;border:1px solid #bbc5d0}
+    input{width:95px}button{background:#145caa;color:white;border:0;cursor:pointer}
+    button.secondary{background:#4a596b}button:disabled{opacity:.5;cursor:not-allowed}
+    pre{background:#141c28;color:#d7ecda;border-radius:8px;padding:17px;min-height:170px;max-height:470px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,monospace}
+    .download{display:inline-block;margin-top:10px;background:#e7f4eb;color:#205933;text-decoration:none}
+    #message{margin:17px 0;font-weight:600}
+  </style>
+</head>
+<body><main>
+  <h1>FIVB – správa statistik</h1>
+  <p>Vyber rok. Import provede turnaje, rankingy a zápasy českých týmů a vytvoří Excel.</p>
+  <p><a href="/stats/tournaments">Klasifikace turnajů (Core / Zonal / Ignore) →</a></p>
+  <div class="actions">
+    <label for="year">Rok:</label><input id="year" type="number" min="2000" max="2100" value="2026">
+    <button id="all" onclick="start('all')">Import + Excel</button>
+    <button class="secondary" id="export" onclick="start('export')">Pouze Excel</button>
+  </div>
+  <p id="message" role="status">Připraveno.</p>
+  <pre id="logs" aria-label="Průběh zpracování">Čekám na spuštění…</pre>
+  <a class="download" id="download" href="/stats/download" hidden>Stáhnout Excel</a>
+</main>
+<script>
+  const year=document.getElementById('year'), msg=document.getElementById('message'), logs=document.getElementById('logs');
+  const all=document.getElementById('all'), exp=document.getElementById('export'), down=document.getElementById('download');
+  async function start(mode){
+    all.disabled=exp.disabled=true;down.hidden=true;
+    try{
+      const response=await fetch('/stats/run',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content},body:JSON.stringify({year:Number(year.value),mode})});
+      if(!response.ok){const e=await response.json();throw Error(e.detail||response.statusText)}
+      await refresh();
+    }catch(e){msg.textContent='Chyba: '+e.message;all.disabled=exp.disabled=false;}
+  }
+  async function refresh(){
+    try{
+      const response=await fetch('/stats/status',{cache:'no-store'});
+      if(!response.ok)throw Error(response.statusText);
+      const state=await response.json();
+      const content=(state.logs||[]).join('\n');
+      if(logs.textContent!==content){logs.textContent=content||'Čekám na spuštění…';logs.scrollTop=logs.scrollHeight;}
+      msg.textContent=state.running?`Pracuji: ${state.step} (rok ${state.year})`:state.error?`Chyba: ${state.error}`:state.result?`Hotovo: ${state.result}`:'Připraveno.';
+      all.disabled=exp.disabled=Boolean(state.running);
+      down.hidden=!state.result||Boolean(state.running);
+    }catch(e){msg.textContent='Nepodařilo se načíst stav: '+e.message;}
+  }
+  refresh();setInterval(refresh,2000);
+</script>
+</body></html>

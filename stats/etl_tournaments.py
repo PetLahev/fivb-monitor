@@ -6,12 +6,14 @@ import re
 import argparse
 import datetime as dt
 from typing import List, Dict, Any, Optional
+from pathlib import Path
+from dotenv import load_dotenv
 
 import psycopg2
 import psycopg2.extras
 
 from vis_client import VisClient
-
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 DEFAULT_TYPES_FILTER = (
     "ProTourElite16 ProTourChallenge ProTourFinals ProTourFutures "
@@ -58,7 +60,7 @@ def to_date(v: Optional[str]) -> Optional[dt.date]:
         return None
 
 def get_db_conn():
-    dsn = os.getenv("DATABASE_URL_STATS", "postgresql://postgres:postgres@localhost:5432/fivb_stats")
+    dsn = os.environ["DATABASE_URL_STATS"]
     return psycopg2.connect(dsn, cursor_factory=psycopg2.extras.DictCursor)
 
 def upsert_tournaments(conn, rows: List[Dict[str, Any]]):

@@ -281,3 +281,10 @@ static/flags/TOG.svg
 stats/__pycache__/vis_client.cpython-314.pyc
 stats/cze_beach_2025.xlsx
 stats/cze_beach_2022_2025.xlsx
+db_local_psw.txt
+# Credentials
+.env
+.env.*
+
+# Python bytecode
+__pycache__/
