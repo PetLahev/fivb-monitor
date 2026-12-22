@@ -285,3 +285,6 @@ db_local_psw.txt
 # Credentials
 .env
 .env.*
+
+# Python bytecode
+__pycache__/

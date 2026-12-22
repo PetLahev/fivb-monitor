@@ -278,30 +278,46 @@ If the page fails with HTTP `503`, check that `STATS_ADMIN_USER` and `STATS_ADMI
 
 Project root is **`/opt/fivb-monitor`**, not `~/fivb-monitor`. Always make a backup before editing live files, and verify that Git changes do not overwrite production-only `.env` values or server modifications.
 
-Example: upload current Python statistics scripts from a Windows PowerShell in the local repository:
-
-```powershell
-cd C:\Users\petla\Sources\fivb-monitor
-scp .\stats\*.py root@91.99.24.177:/opt/fivb-monitor/stats/
-```
-
-Uploading Python files alone does not update database schema. Coordinate changes to `stats/schema_stats.sql` or `schema_stats.sql` with the actual deployed schema and apply only reviewed migrations.
-
-If updating the FastAPI app, upload the relevant `main.py`, `stats_admin.py`, and HTML template changes, then check imports and restart the service. In the repository these files live under `stats/`, but on the server they sit in the project root:
+The repository layout differs from the server for the FastAPI app files. Copy files to these locations (verified against the server on 22 December 2026):
 
 | Repository | Server |
 | --- | --- |
-| `stats/main.py` | `/opt/fivb-monitor/main.py` |
+| `stats/main.py` (registers the `/stats` router) | `/opt/fivb-monitor/main.py` |
 | `stats/stats_admin.py` | `/opt/fivb-monitor/stats_admin.py` |
 | `stats/templates/stats_admin.html`, `stats/templates/stats_tournaments.html` | `/opt/fivb-monitor/templates/` |
+| `stats/etl_tournaments.py`, `etl_rankings.py`, `etl_matches.py`, `export_excel.py`, `vis_client.py` | `/opt/fivb-monitor/stats/` |
+| `fivb_scraper.py`, `api.py`, `db_store.py`, `schema_stats.sql` and other root files | `/opt/fivb-monitor/` (same name) |
 
-```bash
-cd /opt/fivb-monitor
-cp main.py main.py.bak
-.venv/bin/python -m py_compile main.py stats_admin.py
-systemctl restart fivb-monitor.service
-systemctl status fivb-monitor.service --no-pager
-```
+The root `main.py` in the repository does **not** register the `/stats` router; never upload it over the server's `main.py`. `stats/tests/` is not deployed.
+
+1. Back up the files you are about to replace (on the server):
+
+   ```bash
+   cd /opt/fivb-monitor
+   ts=$(date +%Y%m%d-%H%M%S); mkdir -p backup/$ts
+   cp -p main.py stats_admin.py templates/stats_admin.html stats/*.py backup/$ts/
+   ```
+
+2. Upload from a Windows PowerShell in the local repository (only the files that changed):
+
+   ```powershell
+   cd C:\Users\petla\Sources\fivb-monitor
+   $srv = "root@91.99.24.177:/opt/fivb-monitor"
+   scp .\stats\main.py .\stats\stats_admin.py "$srv/"
+   scp .\stats\templates\stats_admin.html .\stats\templates\stats_tournaments.html "$srv/templates/"
+   scp .\stats\etl_tournaments.py .\stats\etl_rankings.py .\stats\etl_matches.py .\stats\export_excel.py .\stats\vis_client.py "$srv/stats/"
+   ```
+
+3. Check imports and restart the service **only when no stats job is running**:
+
+   ```bash
+   cd /opt/fivb-monitor
+   .venv/bin/python -m py_compile main.py stats_admin.py stats/*.py
+   systemctl restart fivb-monitor.service
+   systemctl status fivb-monitor.service --no-pager
+   ```
+
+Uploading Python files does not update the database schema. Coordinate changes to `schema_stats.sql` with the deployed schema and apply only reviewed migrations. The classification overrides need no migration.
 
 The FastAPI service environment is loaded from `/opt/fivb-monitor/.env` by systemd. After changing `.env`, restart the FastAPI service **only when no stats job is running**. The statistics ETL scripts on their own also load the root `.env` file via `python-dotenv`.
 
