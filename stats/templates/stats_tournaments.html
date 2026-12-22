@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="__CSRF_TOKEN__">
+  <title>FIVB – klasifikace turnajů</title>
+  <style>
+    body{font:15px system-ui,sans-serif;background:#f5f7fa;color:#1c2734;max-width:1280px;margin:30px auto;padding:0 18px}
+    main{background:white;padding:24px 28px;border:1px solid #dde3ea;border-radius:12px}
+    h1{margin-top:0}a{color:#145caa}
+    .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:10px 0}
+    input,select,button,textarea{font:inherit;padding:8px 11px;border-radius:7px;border:1px solid #bbc5d0}
+    input[type=checkbox],input[type=radio]{padding:0;width:16px;height:16px}
+    #q{min-width:260px}
+    button{background:#145caa;color:white;border:0;cursor:pointer}
+    button.secondary{background:#4a596b}button.danger{background:#a83232}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    .bar{position:sticky;top:0;z-index:2;background:#eef3f8;border:1px solid #d3dde8;border-radius:9px;padding:10px 14px}
+    .bar textarea{width:320px;height:38px;vertical-align:middle}
+    table{border-collapse:collapse;width:100%;margin-top:12px;font-size:14px}
+    th,td{border-bottom:1px solid #e3e8ee;padding:6px 7px;text-align:left;vertical-align:top}
+    th{background:#f0f3f7;position:sticky;top:58px}
+    tr.sel td{background:#fff8dc}
+    .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600}
+    .Core{background:#dcefe1;color:#1d5a30}.Zonal{background:#e3e9fb;color:#24408f}.Ignore{background:#eceff2;color:#59636e}
+    .manual{background:#ffe2b8;color:#7a4300;margin-left:4px;cursor:help}
+    .warn{color:#a35400;font-weight:600}
+    .muted{color:#6b7785;font-size:12px}
+    #message{margin:12px 0;font-weight:600;white-space:pre-wrap}
+    #message.error{color:#a83232}#message.ok{color:#1d5a30}
+    dialog{border:1px solid #bbc5d0;border-radius:12px;max-width:900px;width:90%;padding:22px}
+    dialog table{font-size:13px}
+    dialog .row{justify-content:flex-end}
+  </style>
+</head>
+<body><main>
+  <p><a href="/stats">← Import a export</a></p>
+  <h1>Klasifikace turnajů</h1>
+  <p>Ruční přepis klasifikace (Core / Zonal / Ignore) se uloží do <code>tournament_class_override</code>
+    a hned se projeví v dalším exportu do Excelu. Automatická pravidla ani zdrojová data turnajů se nemění.</p>
+
+  <form id="filters" class="row" onsubmit="event.preventDefault();applyFilters()">
+    <label>Sezóna <select id="season"><option value="">Vše</option></select></label>
+    <label>Klasifikace
+      <select id="international">
+        <option value="">Vše</option><option>Core</option><option>Zonal</option><option>Ignore</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="overridden"> Jen ruční přepisy</label>
+    <input id="q" type="search" placeholder="Hledat ID, název nebo titul" maxlength="200">
+    <button type="submit">Hledat</button>
+  </form>
+
+  <div class="bar row" id="bar">
+    <strong id="selcount">Vybráno: 0</strong>
+    <span>Nová klasifikace:</span>
+    <label><input type="radio" name="cls" value="Core"> Core</label>
+    <label><input type="radio" name="cls" value="Zonal"> Zonal</label>
+    <label><input type="radio" name="cls" value="Ignore"> Ignore</label>
+    <textarea id="note" maxlength="1000" placeholder="Poznámka (nepovinná; prázdná = ponechat stávající)"></textarea>
+    <button id="apply" type="button" onclick="confirmApply()" disabled>Použít na vybrané</button>
+    <button id="reset" type="button" class="danger" onclick="confirmReset()" disabled>Obnovit automatickou</button>
+    <button type="button" class="secondary" onclick="clearSelection()">Zrušit výběr</button>
+  </div>
+
+  <p id="message" role="status"></p>
+
+  <table>
+    <thead><tr>
+      <th><input type="checkbox" id="selall" title="Vybrat vše zobrazené" onchange="selectAll(this.checked)"></th>
+      <th>ID</th><th>Sezóna</th><th>Název / titul</th><th>Pohlaví</th><th>Typ</th><th>Status</th>
+      <th>Klasifikace</th><th title="Počet záznamů rankingu / zápasů v databázi">Data</th>
+    </tr></thead>
+    <tbody id="rows"><tr><td colspan="9">Načítám…</td></tr></tbody>
+  </table>
+</main>
+
+<dialog id="confirm">
+  <h2 id="ctitle"></h2>
+  <p id="ctext"></p>
+  <table><thead id="chead"></thead><tbody id="cbody"></tbody></table>
+  <div class="row">
+    <button type="button" class="secondary" onclick="dlg.close()">Zpět</button>
+    <button type="button" id="cok">Potvrdit</button>
+  </div>
+</dialog>
+
+<script>
+  const CSRF = document.querySelector('meta[name="csrf-token"]').content;
+  const $ = id => document.getElementById(id);
+  const dlg = $('confirm');
+  const STATUS = {10: 'zrušen', 11: 'odložen'};
+  let items = [];               // currently listed tournaments
+  const selected = new Set();   // selected no_tournament values (only from the current list)
+
+  function el(tag, text, cls) {
+    const e = document.createElement(tag);
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    if (cls) e.className = cls;
+    return e;
+  }
+  function badge(value) { return el('span', value, 'badge ' + value); }
+  function gender(g) { return g === 0 ? 'M' : g === 1 ? 'Ž' : (g ?? ''); }
+  function tname(t) { return t.title || t.name || ''; }
+
+  function say(text, kind) { const m = $('message'); m.textContent = text; m.className = kind || ''; }
+
+  function errorText(body, fallback) {
+    const d = body && body.detail;
+    if (!d) return fallback;
+    if (typeof d === 'string') return d;
+    if (Array.isArray(d)) return 'Neplatný požadavek: ' + d.map(x => x.msg).join('; ');
+    if (d.missing_ids) return d.message + '\nChybějící ID: ' + d.missing_ids.join(', ');
+    return d.message || fallback;
+  }
+
+  async function api(url, options) {
+    const opts = Object.assign({cache: 'no-store'}, options || {});
+    if (opts.body) opts.headers = {'Content-Type': 'application/json', 'X-CSRF-Token': CSRF};
+    const resp = await fetch(url, opts);
+    let body = null;
+    try { body = await resp.json(); } catch (e) { /* not JSON */ }
+    if (!resp.ok) throw Error(errorText(body, resp.status + ' ' + resp.statusText));
+    return body;
+  }
+
+  // --- filters live in the URL so they survive reloads and saves ---
+  function readFiltersFromUrl() {
+    const p = new URLSearchParams(location.search);
+    $('season').value = p.get('season') || '';
+    $('international').value = p.get('international') || '';
+    $('overridden').checked = p.get('overridden') === '1';
+    $('q').value = p.get('q') || '';
+  }
+  function filterParams() {
+    const p = new URLSearchParams();
+    if ($('season').value) p.set('season', $('season').value);
+    if ($('international').value) p.set('international', $('international').value);
+    if ($('overridden').checked) p.set('overridden', '1');
+    if ($('q').value.trim()) p.set('q', $('q').value.trim());
+    return p;
+  }
+  function applyFilters() {
+    const p = filterParams();
+    history.replaceState(null, '', location.pathname + (p.toString() ? '?' + p : ''));
+    clearSelection();
+    return load();
+  }
+
+  async function loadSeasons() {
+    const wanted = new URLSearchParams(location.search).get('season') || '';
+    const data = await api('/stats/api/seasons');
+    for (const s of data.seasons) $('season').append(new Option(s, s));
+    $('season').value = wanted;
+  }
+
+  async function load() {
+    const p = filterParams();
+    if (p.get('overridden')) p.set('overridden', 'true');
+    try {
+      const data = await api('/stats/api/tournaments?' + p);
+      items = data.items;
+      render();
+      say(data.truncated ? `Zobrazeno prvních ${data.limit} turnajů – zpřesněte filtr.` : `Nalezeno turnajů: ${items.length}`,
+          data.truncated ? 'error' : '');
+    } catch (e) { say('Nepodařilo se načíst turnaje: ' + e.message, 'error'); }
+  }
+
+  function render() {
+    const tb = $('rows');
+    tb.replaceChildren();
+    if (!items.length) { const tr = el('tr'); const td = el('td', 'Žádné turnaje neodpovídají filtru.'); td.colSpan = 9; tr.append(td); tb.append(tr); }
+    for (const t of items) {
+      const tr = el('tr');
+      if (selected.has(t.no_tournament)) tr.className = 'sel';
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = selected.has(t.no_tournament);
+      cb.onchange = () => { cb.checked ? selected.add(t.no_tournament) : selected.delete(t.no_tournament); tr.className = cb.checked ? 'sel' : ''; updateBar(); };
+      const c0 = el('td'); c0.append(cb);
+      const cName = el('td', tname(t));
+      if (t.title && t.name && t.title !== t.name) cName.append(el('div', t.name, 'muted'));
+      const cType = el('td', t.type ?? ''); cType.append(el('div', t.type_label, 'muted'));
+      const cStatus = el('td', t.status ?? ''); if (STATUS[t.status]) cStatus.append(el('div', STATUS[t.status], 'muted'));
+      const cCls = el('td'); cCls.append(badge(t.international));
+      if (t.is_override) {
+        const m = el('span', 'RUČNĚ', 'badge manual');
+        m.title = 'Ruční přepis' + (t.updated_at ? ' z ' + new Date(t.updated_at).toLocaleString('cs-CZ') : '') + (t.note ? '\nPoznámka: ' + t.note : '');
+        cCls.append(m);
+        if (t.note) cCls.append(el('div', t.note, 'muted'));
+      }
+      const cData = el('td', `${t.ranking_count} / ${t.match_count}`);
+      if (!t.ranking_count || !t.match_count) {
+        cData.className = 'warn';
+        cData.title = 'Chybí zdrojová data: ' + [!t.ranking_count && 'ranking', !t.match_count && 'zápasy'].filter(Boolean).join(', ');
+      }
+      tr.append(c0, el('td', t.no_tournament), el('td', t.season ?? ''), cName, el('td', gender(t.gender)), cType, cStatus, cCls, cData);
+      tb.append(tr);
+    }
+    updateBar();
+  }
+
+  function selectedItems() { return items.filter(t => selected.has(t.no_tournament)); }
+  function updateBar() {
+    const n = selected.size;
+    $('selcount').textContent = 'Vybráno: ' + n;
+    $('apply').disabled = n === 0;
+    $('reset').disabled = !selectedItems().some(t => t.is_override);
+    $('selall').checked = items.length > 0 && items.every(t => selected.has(t.no_tournament));
+  }
+  function selectAll(on) { for (const t of items) on ? selected.add(t.no_tournament) : selected.delete(t.no_tournament); render(); }
+  function clearSelection() { selected.clear(); render(); }
+
+  function openDialog(title, text, headers, rows, onOk) {
+    $('ctitle').textContent = title;
+    $('ctext').textContent = text;
+    const hr = el('tr'); for (const h of headers) hr.append(el('th', h));
+    $('chead').replaceChildren(hr);
+    $('cbody').replaceChildren(...rows.map(cells => { const tr = el('tr'); for (const c of cells) tr.append(c instanceof Node ? (() => { const td = el('td'); td.append(c); return td; })() : el('td', c)); return tr; }));
+    $('cok').onclick = async () => { $('cok').disabled = true; try { await onOk(); } finally { $('cok').disabled = false; dlg.close(); } };
+    dlg.showModal();
+  }
+
+  function confirmApply() {
+    const cls = document.querySelector('input[name=cls]:checked');
+    if (!cls) { say('Vyberte novou klasifikaci (Core, Zonal nebo Ignore).', 'error'); return; }
+    const note = $('note').value.trim();
+    const list = selectedItems();
+    const rows = list.map(t => {
+      const noteCell = t.note ? (note ? `${t.note} → bude přepsána` : `${t.note} (zůstane)`) : (note ? '— (nová)' : '—');
+      const arrow = el('span'); arrow.append(badge(t.international), document.createTextNode(t.is_override ? ' (ručně) → ' : ' → '), badge(cls.value));
+      return [t.no_tournament, tname(t), arrow, noteCell];
+    });
+    openDialog(`Nastavit ${cls.value} pro ${list.length} turnaj(ů)?`,
+      note ? 'Nová poznámka: ' + note : 'Poznámka nezadána – stávající poznámky zůstanou.',
+      ['ID', 'Turnaj', 'Stará → nová', 'Poznámka'], rows,
+      () => save('/stats/api/overrides', {ids: list.map(t => t.no_tournament), international: cls.value, note: note || null},
+                 r => `Uloženo ${r.count} turnaj(ů): ` + r.items.map(i => `${i.no_tournament} ${i.old}→${i.new}`).join(', ')));
+  }
+
+  function confirmReset() {
+    const list = selectedItems().filter(t => t.is_override);
+    const skipped = selected.size - list.length;
+    const rows = list.map(t => { const s = el('span'); s.append(badge(t.international), document.createTextNode(' (ručně) → automatická')); return [t.no_tournament, tname(t), s, t.note || '—']; });
+    openDialog(`Obnovit automatickou klasifikaci pro ${list.length} turnaj(ů)?`,
+      'Ruční přepis i poznámka budou smazány; klasifikaci znovu určí automatická pravidla.' + (skipped ? ` ${skipped} vybraný(ch) turnaj(ů) bez ručního přepisu se nemění.` : ''),
+      ['ID', 'Turnaj', 'Změna', 'Mazaná poznámka'], rows,
+      () => save('/stats/api/overrides/reset', {ids: list.map(t => t.no_tournament)},
+                 r => `Obnoveno ${r.count} turnaj(ů): ` + r.items.map(i => `${i.no_tournament} ${i.old}→${i.new ?? '?'} (auto)`).join(', ')));
+  }
+
+  async function save(url, payload, describe) {
+    try {
+      const r = await api(url, {method: 'POST', body: JSON.stringify(payload)});
+      selected.clear();
+      $('note').value = '';
+      await load();               // keeps current filters
+      say(describe(r), 'ok');
+    } catch (e) { say('Chyba: ' + e.message, 'error'); }
+  }
+
+  readFiltersFromUrl();
+  loadSeasons().catch(e => say('Nepodařilo se načíst sezóny: ' + e.message, 'error')).finally(load);
+</script>
+</body></html>

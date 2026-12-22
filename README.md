@@ -213,8 +213,43 @@ The web page invokes the same scripts using the server's Python virtual environm
 | `/stats/run` | POST | Start workflow (`year`, `mode`: `all` or `export`) |
 | `/stats/status` | GET | Current job state and logs |
 | `/stats/download` | GET | Download the most recently completed Excel export |
+| `/stats/tournaments` | GET | Tournament classification page (see below) |
+| `/stats/api/seasons` | GET | Seasons present in `tournament` |
+| `/stats/api/tournaments` | GET | Tournament list; filters `season`, `international` (`Core`/`Zonal`/`Ignore`), `overridden=true`, `q` (ID, name or title) |
+| `/stats/api/overrides` | POST | Set a manual classification: `{"ids": [...], "international": "Core", "note": "..."}` |
+| `/stats/api/overrides/reset` | POST | Delete the manual classification of the given IDs: `{"ids": [...]}` |
 
-All four endpoints require HTTP Basic authentication. The implementation is in `stats_admin.py`, registered by `main.py`, with the page in `templates/stats_admin.html`.
+All endpoints require HTTP Basic authentication. All POST endpoints also require the `X-CSRF-Token` header, which the pages embed automatically; requests whose `Origin` differs from the site are rejected. The token is regenerated when the service restarts, so an open page returns *„Neplatný bezpečnostní token. Obnovte stránku.“* — reload it. The implementation is in `stats_admin.py`, registered by `main.py`, with the pages in `templates/stats_admin.html` and `templates/stats_tournaments.html`.
+
+### Tournament classification overrides
+
+The Excel export takes each tournament's `international` value (`Core`, `Zonal`, `Ignore`) from the view `v_tournament_class`. The view applies the automatic rules from `schema_stats.sql` unless a row exists in `tournament_class_override`, in which case that manual value wins. Open **https://fivb.cz/stats/tournaments** (link *Klasifikace turnajů* on `/stats`) to review and correct classifications without SQL:
+
+1. **Filter** by season (all imported seasons are listed, including future ones), effective classification, *Jen ruční přepisy* (only manual overrides) and free text (tournament number, name or title). Filters are kept in the URL, so reloading or saving keeps them.
+2. **Review** the table: ID, season, name/title, gender (M/Ž), VIS type and label, status (10 = cancelled, 11 = postponed), effective classification, an orange **RUČNĚ** badge with the note and change time for manual overrides, and the *Data* column with the number of ranking rows / matches stored for the tournament. Orange counts mean missing source data — see below.
+3. **Select** one or more tournaments explicitly with the checkboxes. Men's and women's tournaments are separate records and must each be selected.
+4. **Apply**: choose Core, Zonal or Ignore, optionally type a note, click *Použít na vybrané*. The confirmation lists every ID with the old → new classification and its existing note. A typed note replaces existing notes; an empty note keeps them.
+5. **Reset**: select tournaments with a manual override and click *Obnovit automatickou*. After confirmation the override (and its note) is deleted and the automatic value is shown again. Other tournaments are not affected.
+
+Writes are atomic: if any ID in a batch does not exist (or, for reset, has no override), the server answers with the list of missing IDs and nothing is saved. Only `tournament_class_override` is written; tournament rows, VIS types, `type_label` and the automatic rules are never modified. Overrides survive repeated imports, because the tournament import upserts by `no_tournament` and overrides are stored separately. No ETL rerun and no schema migration is needed — the table and view already exist in `fivb_stats`.
+
+**Export verification checklist** after changing classifications:
+
+1. On `/stats`, select the season and run **Pouze Excel** (re-import is not required), then download the workbook.
+2. Sheet `tournaments`: the `international` column of each changed ID shows the new value.
+3. Sheets `rankings` and `matches`: rows of those tournaments carry the same new value.
+4. Sheet `cze_core_matches`: Czech matches from tournaments changed to `Core` now appear; those changed away from `Core` are gone. Summaries built from this sheet change accordingly.
+5. **Missing source data** is a separate problem from classification: a tournament with 0 rankings or 0 matches in the *Data* column cannot contribute to `cze_core_matches` whatever its classification. Report those IDs separately and run *Import + Excel* for that season if VIS has the data. (As of 22 December 2026, production has no 2024 season and no rows for 7575/7576.)
+
+**Tests** (need a disposable PostgreSQL database whose name contains `test`; it is wiped by the tests):
+
+```powershell
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+$env:DATABASE_URL_STATS_TEST = "postgresql://postgres:<PASSWORD>@localhost:5432/fivb_stats_test"
+.venv\Scripts\python -m pytest stats/tests -v
+```
+
+They cover unauthorized access, CSRF, invalid classifications, a batch with a missing ID, updates, notes, reset, persistence across a repeated tournament import and a real Excel export, using the administrator's acceptance examples as fixtures (test data only — never seeded in production).
 
 ### Operational limitations
 
@@ -252,7 +287,13 @@ scp .\stats\*.py root@91.99.24.177:/opt/fivb-monitor/stats/
 
 Uploading Python files alone does not update database schema. Coordinate changes to `stats/schema_stats.sql` or `schema_stats.sql` with the actual deployed schema and apply only reviewed migrations.
 
-If updating the FastAPI app, upload the relevant `main.py`, `stats_admin.py`, and HTML template changes, then check imports and restart the service:
+If updating the FastAPI app, upload the relevant `main.py`, `stats_admin.py`, and HTML template changes, then check imports and restart the service. In the repository these files live under `stats/`, but on the server they sit in the project root:
+
+| Repository | Server |
+| --- | --- |
+| `stats/main.py` | `/opt/fivb-monitor/main.py` |
+| `stats/stats_admin.py` | `/opt/fivb-monitor/stats_admin.py` |
+| `stats/templates/stats_admin.html`, `stats/templates/stats_tournaments.html` | `/opt/fivb-monitor/templates/` |
 
 ```bash
 cd /opt/fivb-monitor
@@ -288,7 +329,8 @@ The FastAPI service environment is loaded from `/opt/fivb-monitor/.env` by syste
 ├── templates/
 │   ├── index.html
 │   ├── tournament.html
-│   └── stats_admin.html
+│   ├── stats_admin.html
+│   └── stats_tournaments.html
 └── static/                  # CSS, flags, assets
 ```
 
