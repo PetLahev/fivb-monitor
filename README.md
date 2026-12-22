@@ -29,7 +29,7 @@ The service definition is stored at `/etc/systemd/system/fivb-monitor.service`. 
 Connect as `root` using the **new ED25519 SSH key** stored on the Windows laptop. Password-based root SSH login is disabled (`PermitRootLogin prohibit-password`, also shown by OpenSSH as `without-password`).
 
 ```powershell
-ssh -i "$env:USERPROFILE\.ssh\fivb_hetzner_2026" root@91.99.24.177
+ssh -v -o IdentitiesOnly=yes -i "$env:USERPROFILE\.ssh\fivb_hetzner_2026" root@91.99.24.177
 ```
 
 SFTP / WinSCP: host `91.99.24.177`, port `22`, username `root`, authentication **private key** (`fivb_hetzner_2026`). Keep the private key secure; never upload it to the repository or share it. The SSH key is separate from the PostgreSQL passwords and the `/stats` administrator password.
