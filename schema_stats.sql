@@ -82,11 +82,23 @@ CREATE TABLE IF NOT EXISTS beach_match (
 -- Override classification table
 -- =========================
 
+-- Manual corrections per tournament. Each field is independent: NULL means
+-- "use the automatic value from v_tournament_class". At least one field is set.
+-- Existing installations: apply migrations/stats/001_type_label_overrides.sql.
 CREATE TABLE IF NOT EXISTS tournament_class_override (
   no_tournament BIGINT PRIMARY KEY,
-  international TEXT NOT NULL CHECK (international IN ('Core','Zonal','Ignore')),
+  international TEXT CHECK (international IN ('Core','Zonal','Ignore')),
   note          TEXT,
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  type_label    TEXT,
+  CONSTRAINT tournament_class_override_has_value
+    CHECK (international IS NOT NULL OR type_label IS NOT NULL),
+  CONSTRAINT tournament_class_override_type_label_check
+    CHECK (type_label IS NULL OR (
+      type_label = btrim(type_label)
+      AND length(type_label) BETWEEN 1 AND 100
+      AND type_label !~ '[[:cntrl:]]'
+    ))
 );
 
 -- =========================
@@ -121,7 +133,19 @@ CREATE OR REPLACE VIEW v_tournament_class AS
 SELECT
   t.*,
 
-  COALESCE(o.international,
+  -- Effective values: a manual override wins over the automatic rules, per field.
+  COALESCE(o.international, a.international_auto) AS international,
+  COALESCE(o.type_label, a.type_label_auto) AS type_label,
+
+  -- Automatic values and manual indicators (appended; existing columns keep their order).
+  a.international_auto,
+  a.type_label_auto,
+  (o.international IS NOT NULL) AS international_overridden,
+  (o.type_label IS NOT NULL) AS type_label_overridden
+
+FROM tournament t
+CROSS JOIN LATERAL (
+  SELECT
     CASE
       -- Cancelled / Postponed
       WHEN t.status IN (10, 11) THEN 'Ignore'
@@ -147,8 +171,8 @@ SELECT
         t.title ILIKE '%NORCECA%'
       ) THEN 'Ignore'
 
-      -- Always CORE: World-level / ProTour
-      WHEN t.type IN (4, 26, 51, 52, 53) THEN 'Core'
+      -- Always CORE: World-level / ProTour / Olympic Games (5) / Pro Tour Finals (54)
+      WHEN t.type IN (4, 5, 26, 51, 52, 53, 54) THEN 'Core'
 
       -- European Championships (Senior) ONLY when CEV
       WHEN t.type = 7
@@ -163,26 +187,26 @@ SELECT
         THEN 'Core'
 
       ELSE 'Ignore'
-    END
-  ) AS international,
+    END AS international_auto,
 
-  CASE t.type
-    WHEN 51 THEN 'Pro Tour – Elite'
-    WHEN 52 THEN 'Pro Tour – Challenge'
-    WHEN 53 THEN 'Pro Tour –  Futures'
-    WHEN 4  THEN 'World Championships (Senior)'
-    WHEN 26 THEN 'World Championships U21'
-    WHEN 7  THEN 'Continental Championships (Senior)'
-    WHEN 34 THEN 'Zonal Tour / Zonal Championships'
-    WHEN 22 THEN 'Continental Championships U22'
-    WHEN 23 THEN 'Continental Championships U20'
-    WHEN 24 THEN 'Continental Championships U18'
-    WHEN 25 THEN 'Continental Championships U19'
-    WHEN 27 THEN 'Continental Championships U22'
-    ELSE COALESCE(t.type::text, 'Unknown')
-  END AS type_label
-
-FROM tournament t
+    CASE t.type
+      WHEN 51 THEN 'Pro Tour – Elite'
+      WHEN 52 THEN 'Pro Tour – Challenge'
+      WHEN 53 THEN 'Pro Tour –  Futures'
+      WHEN 54 THEN 'Pro Tour – Finals'
+      WHEN 5  THEN 'Olympic Games'
+      WHEN 4  THEN 'World Championships (Senior)'
+      WHEN 26 THEN 'World Championships U21'
+      WHEN 7  THEN 'Continental Championships (Senior)'
+      WHEN 34 THEN 'Zonal Tour / Zonal Championships'
+      WHEN 22 THEN 'Continental Championships U22'
+      WHEN 23 THEN 'Continental Championships U20'
+      WHEN 24 THEN 'Continental Championships U18'
+      WHEN 25 THEN 'Continental Championships U19'
+      WHEN 27 THEN 'Continental Championships U22'
+      ELSE COALESCE(t.type::text, 'Unknown')
+    END AS type_label_auto
+) a
 LEFT JOIN tournament_class_override o
   ON o.no_tournament = t.no_tournament;
 

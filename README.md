@@ -213,33 +213,107 @@ The web page invokes the same scripts using the server's Python virtual environm
 | `/stats/run` | POST | Start workflow (`year`, `mode`: `all` or `export`) |
 | `/stats/status` | GET | Current job state and logs |
 | `/stats/download` | GET | Download the most recently completed Excel export |
-| `/stats/tournaments` | GET | Tournament classification page (see below) |
+| `/stats/tournaments` | GET | Tournament classification and label page (see below) |
 | `/stats/api/seasons` | GET | Seasons present in `tournament` |
-| `/stats/api/tournaments` | GET | Tournament list; filters `season`, `international` (`Core`/`Zonal`/`Ignore`), `overridden=true`, `q` (ID, name or title) |
-| `/stats/api/overrides` | POST | Set a manual classification: `{"ids": [...], "international": "Core", "note": "..."}` |
-| `/stats/api/overrides/reset` | POST | Delete the manual classification of the given IDs: `{"ids": [...]}` |
+| `/stats/api/tournaments` | GET | Tournament list; filters `season`, `international` (`Core`/`Zonal`/`Ignore`), `overridden=true`, `q` (ID, name, title or label) |
+| `/stats/api/overrides` | POST | Change classification and/or label of the given IDs (body below) |
+| `/stats/api/overrides/reset` | POST | Restore both fields to automatic for IDs that have a manual correction: `{"ids": [...]}` |
+
+`POST /stats/api/overrides` takes one action per field — `keep`, `set` (with `value`) or `restore` (back to automatic):
+
+```json
+{
+  "ids": [7709, 7710],
+  "international": {"action": "set", "value": "Core"},
+  "type_label": {"action": "set", "value": "World Championships U19"},
+  "note": "FIVB U19 World Championships"
+}
+```
+
+An omitted field means `keep`. The shorthand `"international": "Core"` from the first version still means `set`.
 
 All endpoints require HTTP Basic authentication. All POST endpoints also require the `X-CSRF-Token` header, which the pages embed automatically; requests whose `Origin` differs from the site are rejected. The token is regenerated when the service restarts, so an open page returns *„Neplatný bezpečnostní token. Obnovte stránku.“* — reload it. The implementation is in `stats_admin.py`, registered by `main.py`, with the pages in `templates/stats_admin.html` and `templates/stats_tournaments.html`.
 
-### Tournament classification overrides
+### Tournament classification and label corrections
 
-The Excel export takes each tournament's `international` value (`Core`, `Zonal`, `Ignore`) from the view `v_tournament_class`. The view applies the automatic rules from `schema_stats.sql` unless a row exists in `tournament_class_override`, in which case that manual value wins. Open **https://fivb.cz/stats/tournaments** (link *Klasifikace turnajů* on `/stats`) to review and correct classifications without SQL:
+The Excel export takes each tournament's `international` value (`Core`, `Zonal`, `Ignore`) and `type_label` from the view `v_tournament_class`. The numeric VIS `type` in `tournament` is never changed. For each of the two fields separately, the view uses the manual value from `tournament_class_override` if there is one, otherwise the automatic rules in `schema_stats.sql`. The view also returns `international_auto`, `type_label_auto`, `international_overridden` and `type_label_overridden`.
 
-1. **Filter** by season (all imported seasons are listed, including future ones), effective classification, *Jen ruční přepisy* (only manual overrides) and free text (tournament number, name or title). Filters are kept in the URL, so reloading or saving keeps them.
-2. **Review** the table: ID, season, name/title, gender (M/Ž), VIS type and label, status (10 = cancelled, 11 = postponed), effective classification, an orange **RUČNĚ** badge with the note and change time for manual overrides, and the *Data* column with the number of ranking rows / matches stored for the tournament. Orange counts mean missing source data — see below.
+Automatic rules worth knowing (all others are unchanged):
+
+| VIS type | Automatic `international` | Automatic `type_label` |
+| --- | --- | --- |
+| 5 | Core | Olympic Games |
+| 54 | Core | Pro Tour – Finals |
+| 27 | Core only when organised by CEV, otherwise Ignore | Continental Championships U22 |
+| any, status 10 or 11 (cancelled / postponed) | Ignore | by type |
+
+VIS codes are not always consistent between seasons (for example, the 2024 U19 World Championships in Shangluo are type 27). Correct such tournaments manually rather than changing the rules.
+
+Open **https://fivb.cz/stats/tournaments** (link *Klasifikace turnajů* on `/stats`) to review and correct tournaments without SQL:
+
+1. **Filter** by season (all imported seasons are listed, including future ones), effective classification, *Jen ruční přepisy* (any manual correction, classification or label) and free text (tournament number, name, title or label). Filters are kept in the URL, so reloading or saving keeps them.
+2. **Review** the table: ID, season, name/title, gender (M/Ž), the original numeric VIS type with the effective label, status (10 = cancelled, 11 = postponed), effective classification, and the *Data* column with the number of ranking rows / matches stored for the tournament. A separate orange **RUČNĚ** badge marks a manual classification and a manual label; hover over it to see the automatic value. Orange counts in *Data* mean missing source data — see below.
 3. **Select** one or more tournaments explicitly with the checkboxes. Men's and women's tournaments are separate records and must each be selected.
-4. **Apply**: choose Core, Zonal or Ignore, optionally type a note, click *Použít na vybrané*. The confirmation lists every ID with the old → new classification and its existing note. A typed note replaces existing notes; an empty note keeps them.
-5. **Reset**: select tournaments with a manual override and click *Obnovit automatickou*. After confirmation the override (and its note) is deleted and the automatic value is shown again. Other tournaments are not affected.
+4. **Choose the change**, separately for *Klasifikace* (Ponechat / Nastavit Core, Zonal, Ignore / Obnovit automatickou) and *Označení typu* (Ponechat / Nastavit + text / Obnovit automatické). Optionally type a note, then click *Náhled a uložení…*.
+5. **Confirm** after reviewing the preview: for every ID it shows old → new classification and label, which values are manual, and what happens to the existing note.
 
-Writes are atomic: if any ID in a batch does not exist (or, for reset, has no override), the server answers with the list of missing IDs and nothing is saved. Only `tournament_class_override` is written; tournament rows, VIS types, `type_label` and the automatic rules are never modified. Overrides survive repeated imports, because the tournament import upserts by `no_tournament` and overrides are stored separately. No ETL rerun and no schema migration is needed — the table and view already exist in `fivb_stats`.
+Rules:
 
-**Export verification checklist** after changing classifications:
+- **Independent fields.** Setting only a label does not freeze the classification: the classification keeps following the automatic rules, for example if VIS later cancels the event. The same applies the other way round.
+- **Notes.** A typed note replaces the existing note, and an empty note keeps it. When both fields are back to automatic, the correction row is deleted together with its note; the preview says so. *Obnovit vše automaticky* restores both fields of the selected tournaments at once.
+- **Labels are plain text.** They are 1–100 characters, with no line breaks or control characters, and repeated spaces are merged. They are rendered as text in the page and in Excel; a label starting with `=` is never turned into a formula.
+- **Atomic writes.** If any ID in a batch does not exist, the server returns the list of missing IDs and nothing is saved. Only `tournament_class_override` is written. Corrections survive repeated imports, because the tournament import upserts by `no_tournament` and corrections are stored separately. No ETL rerun is needed.
+
+**Export verification checklist** after changing tournaments:
 
 1. On `/stats`, select the season and run **Pouze Excel** (re-import is not required), then download the workbook.
-2. Sheet `tournaments`: the `international` column of each changed ID shows the new value.
-3. Sheets `rankings` and `matches`: rows of those tournaments carry the same new value.
+2. Sheet `tournaments`: the changed IDs show the new `international` and `type_label`. The numeric `type` is unchanged.
+3. Sheets `rankings` and `matches`: rows of those tournaments carry the same new values.
 4. Sheet `cze_core_matches`: Czech matches from tournaments changed to `Core` now appear; those changed away from `Core` are gone. Summaries built from this sheet change accordingly.
-5. **Missing source data** is a separate problem from classification: a tournament with 0 rankings or 0 matches in the *Data* column cannot contribute to `cze_core_matches` whatever its classification. Report those IDs separately and run *Import + Excel* for that season if VIS has the data. (As of 22 December 2026, production has no 2024 season and no rows for 7575/7576.)
+5. **Missing source data** is a separate problem from classification: a tournament with 0 rankings or 0 matches in the *Data* column cannot contribute to `cze_core_matches` whatever its classification. Report those IDs separately and run *Import + Excel* for that season if VIS has the data.
+
+### Database migration for label corrections (issue #3)
+
+Installations created before issue #3 need `migrations/stats/001_type_label_overrides.sql`. It makes `tournament_class_override.international` optional, adds the optional `type_label`, and adds checks (at least one field set; label trimmed, 1–100 characters, no control characters). It also replaces `v_tournament_class` with the new defaults and per-field precedence. Existing rows and notes are kept unchanged, including corrections that now equal the automatic default. The script is repeatable, and fresh installs get the same result from `schema_stats.sql`.
+
+**Order matters:** migrate the database first, then deploy the new code. The new code needs the `type_label` column. The old code also works on the migrated database.
+
+1. **Backup** (on the server, as root):
+
+   ```bash
+   cd /opt/fivb-monitor
+   ts=$(date +%Y%m%d-%H%M%S); mkdir -p backup/$ts
+   # the root shell writes the files (postgres cannot write to this folder)
+   sudo -u postgres pg_dump -Fc -d fivb_stats > backup/$ts/fivb_stats.dump
+   sudo -u postgres psql -d fivb_stats -c "\copy tournament_class_override TO STDOUT CSV HEADER" > backup/$ts/tournament_class_override.csv
+   sudo -u postgres psql -d fivb_stats -Atc "SELECT count(*) FROM tournament_class_override"
+   cp -p stats_admin.py templates/stats_tournaments.html backup/$ts/
+   ```
+
+2. **Migrate**: upload `migrations/stats/` to `/opt/fivb-monitor/migrations/stats/` and run it **as the table owner** (`fivb_stats_user`, from `DATABASE_URL_STATS`) while no stats job is running:
+
+   ```bash
+   cd /opt/fivb-monitor
+   set -a; . ./.env; set +a
+   psql "$DATABASE_URL_STATS" -v ON_ERROR_STOP=1 -f migrations/stats/001_type_label_overrides.sql
+   ```
+
+   On the first run, *NOTICE … does not exist, skipping* lines are expected. Run as the owner, so the view keeps its owner and the application keeps access to it.
+
+3. **Check**: the row count from the backup step is unchanged, and the new columns exist:
+
+   ```bash
+   psql "$DATABASE_URL_STATS" -c "SELECT count(*), count(type_label) FROM tournament_class_override"
+   psql "$DATABASE_URL_STATS" -c "SELECT type, international, type_label, count(*) FROM v_tournament_class WHERE type IN (5, 27, 54) GROUP BY 1, 2, 3 ORDER BY 1"
+   ```
+
+4. **Deploy the code** (section 6), then run **Pouze Excel** for an affected season and go through the checklist above.
+
+**Rollback:**
+
+- **Code only.** Re-deploy the previous `stats_admin.py` and templates from the backup folder. The database can stay migrated. The old page keeps existing labels when it changes a classification, but it can't edit labels, and its *Obnovit automatickou* deletes the whole correction, label included.
+- **Database.** Run `psql "$DATABASE_URL_STATS" -v ON_ERROR_STOP=1 -f migrations/stats/001_type_label_overrides_rollback.sql` as the owner. It restores the previous table and view. **Manual labels are lost**, and rows that only corrected the label are deleted; classification corrections and notes stay. Roll back the code first.
+- **Full restore.** Restore from the dump if needed: `sudo -u postgres pg_restore --clean --if-exists -d fivb_stats < backup/<ts>/fivb_stats.dump`.
 
 **Tests** (need a disposable PostgreSQL database whose name contains `test`; it is wiped by the tests):
 
@@ -249,7 +323,16 @@ $env:DATABASE_URL_STATS_TEST = "postgresql://postgres:<PASSWORD>@localhost:5432/
 .venv\Scripts\python -m pytest stats/tests -v
 ```
 
-They cover unauthorized access, CSRF, invalid classifications, a batch with a missing ID, updates, notes, reset, persistence across a repeated tournament import and a real Excel export, using the administrator's acceptance examples as fixtures (test data only — never seeded in production).
+The tests use the administrator's acceptance examples as fixtures (test data only, never seeded in production). They cover:
+
+- unauthorized access, CSRF and invalid values or labels
+- a mixed batch containing an unknown ID
+- the new defaults, cancelled events and conflicting manual corrections
+- label-only and classification-only edits and resets in both orders, including pre-existing corrections and one gender at a time
+- notes and the manual filter
+- persistence across repeated tournament imports
+- a real Excel export
+- the migration run twice on a populated pre-#3 install and compared with a fresh install, plus the rollback
 
 ### Operational limitations
 
@@ -335,6 +418,7 @@ The FastAPI service environment is loaded from `/opt/fivb-monitor/.env` by syste
 ├── db_store_stats.py        # auxiliary statistics DB helper
 ├── schema.sql               # withdrawal-monitor schema
 ├── schema_stats.sql         # deployed statistics schema
+├── migrations/stats/        # schema migrations for existing installations
 ├── stats/
 │   ├── vis_client.py        # VIS XML HTTP client
 │   ├── etl_tournaments.py

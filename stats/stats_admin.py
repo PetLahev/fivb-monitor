@@ -1,7 +1,7 @@
 """Minimal single-process administration of the FIVB statistics ETL.
 
-Also hosts the tournament classification overrides (tournament_class_override)
-used by v_tournament_class and therefore by the Excel export.
+Also hosts the manual tournament corrections (tournament_class_override: classification
+and/or type_label) used by v_tournament_class and therefore by the Excel export.
 """
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ import threading
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Optional
+import unicodedata
+from typing import Any, Literal, Optional
 from urllib.parse import urlsplit
 
 import psycopg2
@@ -23,7 +24,7 @@ import psycopg2.extras
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 router = APIRouter(prefix="/stats", tags=["stats-admin"])
 security = HTTPBasic()
@@ -35,6 +36,7 @@ TOURNAMENTS_PAGE = BASE_DIR / "templates" / "stats_tournaments.html"
 
 Classification = Literal["Core", "Zonal", "Ignore"]
 MAX_BATCH = 200
+MAX_LABEL_LENGTH = 100
 MAX_LIST_ROWS = 2000
 
 # Per-process secret: tokens stop working after a service restart (reload the page).
@@ -203,12 +205,54 @@ def download():
 
 
 # ---------------------------------------------------------------------------
-# Tournament classification overrides
+# Tournament corrections: classification and type_label, independently
 #
 # Only tournament_class_override is written. Effective values are always read
 # from v_tournament_class (the same view the Excel export uses); source
-# tournament rows, VIS types, type_label and the automatic rules are untouched.
+# tournament rows, VIS types and the automatic rules are untouched.
+# In an override row a NULL field means "use the automatic value".
 # ---------------------------------------------------------------------------
+
+FieldAction = Literal["keep", "set", "restore"]
+
+
+def normalize_label(value: str) -> str:
+    """Plain-text label: no control/format characters, single spaces, 1..MAX_LABEL_LENGTH chars."""
+    if any(unicodedata.category(ch)[0] == "C" for ch in value):
+        raise ValueError("Označení nesmí obsahovat řídicí znaky ani zalomení řádku.")
+    value = " ".join(value.split())
+    if not value:
+        raise ValueError("Označení nesmí být prázdné; pro automatické označení zvolte obnovení.")
+    if len(value) > MAX_LABEL_LENGTH:
+        raise ValueError(f"Označení může mít nejvýše {MAX_LABEL_LENGTH} znaků.")
+    return value
+
+
+class _FieldChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: FieldAction = "keep"
+
+    @model_validator(mode="after")
+    def _value_only_with_set(self):
+        if self.action == "set" and self.value is None:
+            raise ValueError("Pro akci 'set' je nutné zadat hodnotu.")
+        if self.action != "set" and self.value is not None:
+            raise ValueError("Hodnotu lze zadat jen s akcí 'set'.")
+        return self
+
+
+class ClassificationChange(_FieldChange):
+    value: Optional[Classification] = None
+
+
+class LabelChange(_FieldChange):
+    value: Optional[str] = None
+
+    @field_validator("value")
+    @classmethod
+    def _label(cls, value: Optional[str]) -> Optional[str]:
+        return None if value is None else normalize_label(value)
+
 
 class _IdsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -224,14 +268,27 @@ class _IdsRequest(BaseModel):
 
 
 class OverrideRequest(_IdsRequest):
-    international: Classification
+    international: ClassificationChange = Field(default_factory=ClassificationChange)
+    type_label: LabelChange = Field(default_factory=LabelChange)
     note: Optional[str] = Field(default=None, max_length=1000)
+
+    @field_validator("international", mode="before")
+    @classmethod
+    def _shorthand(cls, value: Any) -> Any:
+        # Backwards compatible form from #1: "international": "Core" means set Core.
+        return {"action": "set", "value": value} if isinstance(value, str) else value
 
     @field_validator("note")
     @classmethod
     def _blank_note_is_none(cls, note: Optional[str]) -> Optional[str]:
         note = (note or "").strip()
         return note or None
+
+    @model_validator(mode="after")
+    def _something_to_do(self):
+        if self.international.action == "keep" and self.type_label.action == "keep":
+            raise ValueError("Zvolte změnu klasifikace nebo označení (obojí je 'ponechat').")
+        return self
 
 
 class ResetRequest(_IdsRequest):
@@ -251,9 +308,11 @@ def _like_pattern(q: str) -> str:
 
 _LIST_SQL = r"""
 SELECT
-  v.no_tournament, v.season, v.code, v.name, v.title, v.gender, v.type, v.type_label,
-  v.status, v.start_date, v.international,
+  v.no_tournament, v.season, v.code, v.name, v.title, v.gender, v.type, v.status, v.start_date,
+  v.international, v.international_auto, v.international_overridden,
+  v.type_label, v.type_label_auto, v.type_label_overridden,
   (o.no_tournament IS NOT NULL) AS is_override,
+  o.international AS override_international, o.type_label AS override_type_label,
   o.note, o.updated_at,
   (SELECT count(*) FROM tournament_ranking r WHERE r.no_tournament = v.no_tournament) AS ranking_count,
   (SELECT count(*) FROM beach_match m WHERE m.no_tournament = v.no_tournament) AS match_count
@@ -265,23 +324,90 @@ WHERE (%(season)s::int IS NULL OR v.season = %(season)s::int)
   AND (%(q)s::text IS NULL
        OR v.no_tournament::text = %(q)s::text
        OR v.name ILIKE %(like)s ESCAPE '\'
-       OR v.title ILIKE %(like)s ESCAPE '\')
+       OR v.title ILIKE %(like)s ESCAPE '\'
+       OR v.type_label ILIKE %(like)s ESCAPE '\')
 ORDER BY v.season DESC NULLS LAST, v.start_date NULLS LAST, v.no_tournament
 LIMIT %(limit)s
 """
 
-_CURRENT_SQL = """
-SELECT v.no_tournament, COALESCE(v.title, v.name) AS name, v.international,
-       (o.no_tournament IS NOT NULL) AS is_override, o.note
+_STATE_SQL = """
+SELECT v.no_tournament, COALESCE(v.title, v.name) AS name, v.type,
+       v.international, v.international_auto, v.international_overridden,
+       v.type_label, v.type_label_auto, v.type_label_overridden,
+       (o.no_tournament IS NOT NULL) AS has_row,
+       o.international AS o_international, o.type_label AS o_type_label, o.note
 FROM v_tournament_class v
 LEFT JOIN tournament_class_override o ON o.no_tournament = v.no_tournament
 WHERE v.no_tournament = ANY(%s)
 """
 
+_STATE_FIELDS = ("international", "international_overridden", "type_label", "type_label_overridden", "note")
 
-def _current(cur, ids: list[int]) -> dict[int, dict]:
-    cur.execute(_CURRENT_SQL, (ids,))
+
+def _state(cur, ids: list[int]) -> dict[int, dict]:
+    cur.execute(_STATE_SQL, (ids,))
     return {int(r["no_tournament"]): dict(r) for r in cur.fetchall()}
+
+
+def _lock_existing(cur, ids: list[int]) -> None:
+    """Lock the tournaments (serialises concurrent edits) and reject the batch if any ID is unknown."""
+    cur.execute("SELECT no_tournament FROM tournament WHERE no_tournament = ANY(%s) FOR UPDATE", (ids,))
+    found = {int(r["no_tournament"]) for r in cur.fetchall()}
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise _missing("Turnaje nebyly nalezeny, nic nebylo uloženo.", missing)
+
+
+def _new_field(action: str, value: Optional[str], current: Optional[str]) -> Optional[str]:
+    return {"keep": current, "set": value, "restore": None}[action]
+
+
+def _apply(cur, ids: list[int], intl: ClassificationChange, label: LabelChange, note: Optional[str]) -> list[dict]:
+    before = _state(cur, ids)
+    upserts, deletes = [], []
+    for i in ids:
+        b = before[i]
+        new_intl = _new_field(intl.action, intl.value, b["o_international"])
+        new_label = _new_field(label.action, label.value, b["o_type_label"])
+        if new_intl is None and new_label is None:
+            if b["has_row"]:
+                deletes.append(i)  # nothing left to correct: the row and its note go
+            continue
+        new_note = note if note is not None else b["note"]
+        if b["has_row"] and (new_intl, new_label, new_note) == (b["o_international"], b["o_type_label"], b["note"]):
+            continue  # unchanged: keep updated_at
+        upserts.append((i, new_intl, new_label, new_note))
+
+    if deletes:
+        cur.execute("DELETE FROM tournament_class_override WHERE no_tournament = ANY(%s)", (deletes,))
+    if upserts:
+        psycopg2.extras.execute_values(
+            cur,
+            """
+            INSERT INTO tournament_class_override (no_tournament, international, type_label, note, updated_at)
+            VALUES %s
+            ON CONFLICT (no_tournament) DO UPDATE SET
+              international = EXCLUDED.international,
+              type_label = EXCLUDED.type_label,
+              note = EXCLUDED.note,
+              updated_at = now()
+            """,
+            upserts,
+            template="(%s, %s, %s, %s, now())",
+        )
+    after = _state(cur, ids)
+    changed = {u[0] for u in upserts} | set(deletes)
+    return [
+        {
+            "no_tournament": i,
+            "name": after[i]["name"],
+            "type": after[i]["type"],
+            "changed": i in changed,
+            "old": {k: before[i][k] for k in _STATE_FIELDS},
+            "new": {k: after[i][k] for k in _STATE_FIELDS},
+        }
+        for i in ids
+    ]
 
 
 @router.get("/tournaments", response_class=HTMLResponse)
@@ -332,84 +458,33 @@ def list_tournaments(
 
 @router.post("/api/overrides", dependencies=[Depends(require_csrf)])
 def set_overrides(payload: OverrideRequest):
-    ids = payload.ids
+    """Per field: keep, set or restore automatic. One transaction: all IDs or nothing."""
     conn = _stats_db()
     try:
-        with conn:  # one transaction: all IDs or nothing
+        with conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT no_tournament FROM tournament WHERE no_tournament = ANY(%s) FOR UPDATE",
-                    (ids,),
-                )
-                found = {int(r["no_tournament"]) for r in cur.fetchall()}
-                missing = [i for i in ids if i not in found]
-                if missing:
-                    raise _missing("Turnaje nebyly nalezeny, nic nebylo uloženo.", missing)
-
-                before = _current(cur, ids)
-                cur.execute(
-                    """
-                    INSERT INTO tournament_class_override (no_tournament, international, note, updated_at)
-                    SELECT unnest(%s::bigint[]), %s, %s, now()
-                    ON CONFLICT (no_tournament) DO UPDATE SET
-                      international = EXCLUDED.international,
-                      note = COALESCE(EXCLUDED.note, tournament_class_override.note),
-                      updated_at = now()
-                    """,
-                    (ids, payload.international, payload.note),
-                )
-                after = _current(cur, ids)
+                _lock_existing(cur, payload.ids)
+                items = _apply(cur, payload.ids, payload.international, payload.type_label, payload.note)
     finally:
         conn.close()
-
-    return {
-        "count": len(ids),
-        "items": [
-            {
-                "no_tournament": i,
-                "name": after[i]["name"],
-                "old": before[i]["international"],
-                "old_was_override": before[i]["is_override"],
-                "new": after[i]["international"],
-                "old_note": before[i]["note"],
-                "note": after[i]["note"],
-            }
-            for i in ids
-        ],
-    }
+    return {"count": sum(1 for i in items if i["changed"]), "items": items}
 
 
 @router.post("/api/overrides/reset", dependencies=[Depends(require_csrf)])
 def reset_overrides(payload: ResetRequest):
+    """Restore both fields to automatic for IDs that have a manual correction."""
     ids = payload.ids
     conn = _stats_db()
     try:
-        with conn:  # one transaction: all IDs or nothing
+        with conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT no_tournament, international FROM tournament_class_override "
-                    "WHERE no_tournament = ANY(%s) FOR UPDATE",
-                    (ids,),
-                )
-                old = {int(r["no_tournament"]): r["international"] for r in cur.fetchall()}
-                missing = [i for i in ids if i not in old]
+                _lock_existing(cur, ids)
+                cur.execute("SELECT no_tournament FROM tournament_class_override WHERE no_tournament = ANY(%s)", (ids,))
+                have = {int(r["no_tournament"]) for r in cur.fetchall()}
+                missing = [i for i in ids if i not in have]
                 if missing:
                     raise _missing("Tyto turnaje nemají ruční přepis, nic nebylo změněno.", missing)
-
-                cur.execute("DELETE FROM tournament_class_override WHERE no_tournament = ANY(%s)", (ids,))
-                after = _current(cur, ids)
+                items = _apply(cur, ids, ClassificationChange(action="restore"), LabelChange(action="restore"), None)
     finally:
         conn.close()
-
-    return {
-        "count": len(ids),
-        "items": [
-            {
-                "no_tournament": i,
-                "name": after.get(i, {}).get("name"),
-                "old": old[i],
-                "new": after.get(i, {}).get("international"),  # automatic value from the view
-            }
-            for i in ids
-        ],
-    }
+    return {"count": len(items), "items": items}
