@@ -1,11 +1,12 @@
-"""Fixtures for the /stats classification override tests.
+"""Fixtures for the /stats tournament correction tests.
 
 Requires a disposable PostgreSQL database whose name contains "test", e.g.
 
     DATABASE_URL_STATS_TEST=postgresql://postgres@localhost:5432/fivb_stats_test
 
-The database is (re)initialised from schema_stats.sql and truncated before every
-test. Without DATABASE_URL_STATS_TEST all tests in this folder are skipped.
+The public schema of that database is reinstalled from schema_stats.sql (fresh
+install) and the tables are truncated before every test. Migration tests use
+their own schemas (mig_*). Without DATABASE_URL_STATS_TEST everything is skipped.
 """
 from __future__ import annotations
 
@@ -32,29 +33,36 @@ sys.path.insert(0, str(STATS_DIR))
 ADMIN_USER = "admin"
 ADMIN_PASSWORD = "test-password"
 
-# The administrator's acceptance examples (issue #1). Attributes are chosen so the
-# automatic rules give a different result than the expected manual classification;
-# 6930/6931 and 8983/8984 mirror the production rows (type 54 / type 53 with status 0).
-ACCEPTANCE = {
-    8983: (2026, "BPT Futures Songkhla - CANCELLED", 53, 0, 0, "Core", "Ignore"),
-    8984: (2026, "BPT Futures Songkhla - CANCELLED", 53, 0, 1, "Core", "Ignore"),
-    7642: (2024, "Olympic Games Paris 2024", 1, 8, 0, "Ignore", "Core"),
-    7643: (2024, "Olympic Games Paris 2024", 1, 8, 1, "Ignore", "Core"),
-    7709: (2024, "FIVB BVB U19 WCHS Shangluo", 28, 8, 0, "Ignore", "Core"),
-    7710: (2024, "FIVB BVB U19 WCHS Shangluo", 28, 8, 1, "Ignore", "Core"),
-    7575: (2023, "BPT The Finals Doha", 54, 8, 0, "Ignore", "Core"),
-    7576: (2023, "BPT The Finals Doha", 54, 8, 1, "Ignore", "Core"),
-    6930: (2023, "BPT Finals Doha 2023", 54, 8, 1, "Ignore", "Core"),
-    6931: (2023, "BPT Finals Doha 2023", 54, 8, 0, "Ignore", "Core"),
+# Test fixtures only (never seeded anywhere). Types, statuses and seasons mirror production.
+# id: (season, title, type, status, gender, organizer_type, organizer_code)
+TOURNAMENTS = {
+    8983: (2026, "BPT Futures Songkhla - CANCELLED", 53, 0, 0, 1, "FIVB"),
+    8984: (2026, "BPT Futures Songkhla - CANCELLED", 53, 0, 1, 1, "FIVB"),
+    7642: (2024, "Olympic Games Paris 2024 - Beach Volleyball", 5, 7, 0, 1, "FIVB"),
+    7643: (2024, "Olympic Games Paris 2024 - Beach Volleyball", 5, 7, 1, 1, "FIVB"),
+    7709: (2024, "FIVB BVB U19 WCHS Shangluo", 27, 7, 0, 1, "FIVB"),
+    7710: (2024, "FIVB BVB U19 WCHS Shangluo", 27, 7, 1, 1, "FIVB"),
+    7575: (2024, "BPT The Finals Doha", 54, 8, 0, 1, "FIVB"),
+    7576: (2024, "BPT The Finals Doha", 54, 8, 1, 1, "FIVB"),
+    6930: (2023, "BPT Finals Doha 2023", 54, 8, 1, 1, "FIVB"),
+    6931: (2023, "BPT Finals Doha 2023", 54, 8, 0, 1, "FIVB"),
+    6790: (2023, "Beach Pro Tour Finals 2022", 54, 8, 0, 1, "FIVB"),
+    6791: (2023, "Beach Pro Tour Finals 2022", 54, 8, 1, 1, "FIVB"),
+    9001: (2025, "Elite16 Existing 2025 Correction", 51, 8, 0, 1, "FIVB"),
+    9002: (2024, "Elite16 Unselected Neighbour", 51, 8, 0, 1, "FIVB"),
+    9101: (2024, "European Championships U22 Vienna", 27, 8, 0, 2, "CEV"),
+    9102: (2023, "Asian Youth Championships", 27, 8, 1, 2, "AVC"),
+    9201: (2025, "Pro Tour Finals - cancelled", 54, 10, 0, 1, "FIVB"),
+    9202: (2024, "Olympic Games - postponed", 5, 11, 1, 1, "FIVB"),
 }
-# id: (season, title, type, status, gender, automatic)
-OTHERS = {
-    9001: (2025, "Elite16 Existing 2025 Correction", 51, 8, 0, "Core"),   # has a pre-existing override
-    9002: (2024, "Elite16 Unselected Neighbour", 51, 8, 0, "Core"),       # never touched by the tests
-}
+PARIS = [7642, 7643]
+SHANGLUO = [7709, 7710]
+DOHA = [6790, 6791, 6930, 6931, 7575, 7576]
+OTHER_TYPE_27 = [9101, 9102]
+CANCELLED = [9201, 9202]
 PRE_EXISTING_OVERRIDE = (9001, "Zonal", "2025 correction")
 # Tournaments with a CZE team in the ranking and one match each (for export checks).
-WITH_CZE_DATA = [7642, 7575, 8983, 9002]
+WITH_CZE_DATA = [7642, 7575, 7709, 8983, 9002]
 
 
 def _require_db():
@@ -62,30 +70,45 @@ def _require_db():
         pytest.skip("DATABASE_URL_STATS_TEST not set")
 
 
+def run_sql_file(conn, path: Path, search_path: str | None = None) -> None:
+    """Run a .sql file (it contains its own BEGIN/COMMIT) on an autocommit connection."""
+    with conn.cursor() as cur:
+        if search_path:
+            cur.execute(f"SET search_path TO {search_path}")
+        cur.execute(path.read_text(encoding="utf-8"))
+
+
 @pytest.fixture(scope="session")
 def schema():
+    """Fresh install of schema_stats.sql in the public schema."""
     _require_db()
     import psycopg2
 
     conn = psycopg2.connect(TEST_DB_URL)
+    conn.autocommit = True
     try:
-        with conn, conn.cursor() as cur:
-            cur.execute("DROP VIEW IF EXISTS v_tournament_class")
-            cur.execute((REPO_DIR / "schema_stats.sql").read_text(encoding="utf-8"))
+        with conn.cursor() as cur:
+            cur.execute("DROP VIEW IF EXISTS public.v_tournament_class")
+            cur.execute("DROP TABLE IF EXISTS public.tournament, public.tournament_ranking, "
+                        "public.beach_match, public.tournament_class_override CASCADE")
+        run_sql_file(conn, REPO_DIR / "schema_stats.sql", "public")
     finally:
         conn.close()
 
 
-def tournament_rows():
+def tournament_rows(changes=None):
+    changes = changes or {}
     rows = []
-    for no, (season, title, typ, st, g, *_rest) in {**ACCEPTANCE, **OTHERS}.items():
-        rows.append({
+    for no, (season, title, typ, st, g, org_type, org_code) in TOURNAMENTS.items():
+        row = {
             "no_tournament": no, "no_event": no * 10, "code": f"T{no}", "status": st,
             "name": title, "title": title, "start_date": f"{season}-06-01",
             "start_date_qual": None, "start_date_main_draw": f"{season}-06-01",
             "gender": g, "type": typ, "season": season,
-            "organizer_type": 1, "organizer_code": "FIVB",
-        })
+            "organizer_type": org_type, "organizer_code": org_code,
+        }
+        row.update(changes.get(no, {}))
+        rows.append(row)
     return rows
 
 

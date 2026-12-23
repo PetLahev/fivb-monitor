@@ -55,6 +55,14 @@ def autosize_columns(ws, max_rows_scan: int = 2000):
         ws.column_dimensions[get_column_letter(i)].width = min(max(10, w + 2), 60)
 
 
+def append_plain(ws, values: list):
+    """Append a row; text is always stored as text (openpyxl would turn '=...' into a formula)."""
+    ws.append(values)
+    for col, value in enumerate(values, start=1):
+        if isinstance(value, str) and value.startswith("="):
+            ws.cell(row=ws.max_row, column=col).data_type = "s"
+
+
 def write_query_in_chunks(cur, ws, sql: str, params: Tuple, chunk_size: int = 5000):
     cur.execute(sql, params)
     while True:
@@ -62,7 +70,7 @@ def write_query_in_chunks(cur, ws, sql: str, params: Tuple, chunk_size: int = 50
         if not rows:
             break
         for r in rows:
-            ws.append(list(r))
+            append_plain(ws, list(r))
 
 
 # --- SQL building blocks (shared CTEs) ---
