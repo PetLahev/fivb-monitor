@@ -19,8 +19,9 @@ DEFAULT_TYPES_FILTER = (
     "ProTourElite16 ProTourChallenge ProTourFinals ProTourFutures "
     "WorldChamp ContinentalChamp ContinentalChampU18 ContinentalChampU19 "
     "ContinentalChampU20 ContinentalChampU21 ContinentalChampU22 "
-    "JuniorWorldChamp OlympicGames WorldChampU19 WorldChampU21 ZonalTour"
+    "JuniorWorldChamp OlympicGames WorldChampU19 WorldChampU21 YouthWorldChamp ZonalTour"
 )
+# Note: VIS type 14 "YouthWorldChamp" is the U18 World Championships (e.g. MU182025, MU192026).
 
 # --- helpers ---
 

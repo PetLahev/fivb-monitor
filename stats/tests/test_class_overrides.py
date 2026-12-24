@@ -8,11 +8,12 @@ import sys
 import pytest
 
 from conftest import (
-    ADMIN_USER, CANCELLED, DOHA, OTHER_TYPE_27, PARIS, PRE_EXISTING_OVERRIDE, SHANGLUO,
-    STATS_DIR, TEST_DB_URL, TOURNAMENTS, tournament_rows,
+    ADMIN_USER, CANCELLED, DOHA, FISU, PARIS, PRE_EXISTING_OVERRIDE, SHANGLUO,
+    STATS_DIR, TEST_DB_URL, TOURNAMENTS, U18_WCH, tournament_rows,
 )
 
 U19 = "World Championships U19"
+LABEL = "World University Championships"   # manual label used for FISU
 
 
 # --- helpers -------------------------------------------------------------------
@@ -138,8 +139,8 @@ def test_invalid_payload_writes_nothing(client, db, csrf, body):
 
 
 def test_label_whitespace_is_normalised(client, db, csrf):
-    edit(client, csrf, [7709], label="  World   Championships  U19 ")
-    assert overrides(db)[7709]["type_label"] == U19
+    edit(client, csrf, [8699], label="  World   University  Championships ")
+    assert overrides(db)[8699]["type_label"] == LABEL
 
 
 def test_label_at_maximum_length_is_accepted(client, db, csrf):
@@ -188,18 +189,29 @@ def test_defaults_for_olympic_games_and_pro_tour_finals(db):
         assert state[no] == ("Core", "Pro Tour – Finals", False, False, 54)
 
 
+def test_type_without_rule_stays_ignored(db):
+    state = view(db, FISU)
+    for no in FISU:
+        assert state[no] == ("Ignore", "44", False, False, 44)
+
+
+def test_default_for_u18_world_championships(db):
+    state = view(db, U18_WCH)
+    for no in U18_WCH:
+        assert state[no] == ("Core", "World Championships U18", False, False, 14)
+
+
 def test_cancelled_and_postponed_stay_ignored(db):
     state = view(db, CANCELLED)
     assert state[9201] == ("Ignore", "Pro Tour – Finals", False, False, 54)
     assert state[9202] == ("Ignore", "Olympic Games", False, False, 5)
 
 
-def test_type_27_mapping_unchanged(db):
-    state = view(db, SHANGLUO + OTHER_TYPE_27)
-    assert state[9101] == ("Core", "Continental Championships U22", False, False, 27)   # CEV
-    assert state[9102] == ("Ignore", "Continental Championships U22", False, False, 27)
+def test_default_for_u19_world_championships(db):
+    # FIVB-organised (not CEV): Core by type alone, no manual correction needed any more.
+    state = view(db, SHANGLUO)
     for no in SHANGLUO:
-        assert state[no] == ("Ignore", "Continental Championships U22", False, False, 27)
+        assert state[no] == ("Core", U19, False, False, 27)
 
 
 def test_conflicting_manual_override_wins_over_new_default(client, db, csrf):
@@ -219,67 +231,67 @@ def test_manual_override_on_cancelled_event(client, db, csrf):
     assert view(db, [9201])[9201][:3] == ("Ignore", "Pro Tour – Finals", False)
 
 
-# --- Shangluo: classification and label together (issue #3) ---------------------
+# --- FISU: classification and label together (issue #3) ------------------------
 
-def test_shangluo_core_and_u19_label_keeps_type_27(client, db, csrf):
+def test_fisu_core_and_label_keeps_type_44(client, db, csrf):
     before_views, before_rows = baseline(db)
-    result = edit(client, csrf, SHANGLUO, intl="Core", label=U19, note="FIVB U19 World Championships")
+    result = edit(client, csrf, FISU, intl="Core", label=LABEL, note="FISU World University Championships")
     assert result["count"] == 2
     for item in result["items"]:
         assert item["old"]["international"] == "Ignore" and item["new"]["international"] == "Core"
-        assert item["old"]["type_label"] == "Continental Championships U22" and item["new"]["type_label"] == U19
-        assert item["type"] == 27
+        assert item["old"]["type_label"] == "44" and item["new"]["type_label"] == LABEL
+        assert item["type"] == 44
 
     state = view(db, TOURNAMENTS)
-    for no in SHANGLUO:
-        assert state[no] == ("Core", U19, True, True, 27)
+    for no in FISU:
+        assert state[no] == ("Core", LABEL, True, True, 44)
     with db.cursor() as cur:
-        cur.execute("SELECT no_tournament, type FROM tournament WHERE no_tournament = ANY(%s)", (SHANGLUO,))
-        assert {r[0]: r[1] for r in cur.fetchall()} == {7709: 27, 7710: 27}
-    # Every other row, including the other type 27 tournaments, is unchanged.
+        cur.execute("SELECT no_tournament, type FROM tournament WHERE no_tournament = ANY(%s)", (FISU,))
+        assert {r[0]: r[1] for r in cur.fetchall()} == {8699: 44, 8700: 44}
+    # Every other row is unchanged.
     for no in TOURNAMENTS:
-        if no not in SHANGLUO:
+        if no not in FISU:
             assert state[no] == before_views[no], no
-    assert {k: v for k, v in overrides(db).items() if k not in SHANGLUO} == before_rows
+    assert {k: v for k, v in overrides(db).items() if k not in FISU} == before_rows
 
 
 # --- independent fields, both orders -------------------------------------------------
 
 def test_label_first_then_classification_and_restore_in_order(client, db, csrf):
-    auto = view(db, [7709])[7709]
-    edit(client, csrf, [7709], label=U19, note="label first")
-    assert view(db, [7709])[7709] == ("Ignore", U19, False, True, 27)
-    assert overrides(db)[7709]["international"] is None          # automatic classification not frozen
+    auto = view(db, [8699])[8699]
+    edit(client, csrf, [8699], label=LABEL, note="label first")
+    assert view(db, [8699])[8699] == ("Ignore", LABEL, False, True, 44)
+    assert overrides(db)[8699]["international"] is None          # automatic classification not frozen
 
-    edit(client, csrf, [7709], intl="Core")
-    assert view(db, [7709])[7709] == ("Core", U19, True, True, 27)
-    assert overrides(db)[7709]["note"] == "label first"
+    edit(client, csrf, [8699], intl="Core")
+    assert view(db, [8699])[8699] == ("Core", LABEL, True, True, 44)
+    assert overrides(db)[8699]["note"] == "label first"
 
-    edit(client, csrf, [7709], label="restore")
-    assert view(db, [7709])[7709] == ("Core", auto[1], True, False, 27)
-    assert overrides(db)[7709]["note"] == "label first"
+    edit(client, csrf, [8699], label="restore")
+    assert view(db, [8699])[8699] == ("Core", auto[1], True, False, 44)
+    assert overrides(db)[8699]["note"] == "label first"
 
-    edit(client, csrf, [7709], intl="restore")
-    assert view(db, [7709])[7709] == auto
-    assert 7709 not in overrides(db)                             # nothing left: row and note removed
+    edit(client, csrf, [8699], intl="restore")
+    assert view(db, [8699])[8699] == auto
+    assert 8699 not in overrides(db)                             # nothing left: row and note removed
 
 
 def test_classification_first_then_label_and_restore_in_other_order(client, db, csrf):
-    auto = view(db, [7710])[7710]
-    edit(client, csrf, [7710], intl="Core", note="class first")
-    assert view(db, [7710])[7710] == ("Core", auto[1], True, False, 27)
-    assert overrides(db)[7710]["type_label"] is None
+    auto = view(db, [8700])[8700]
+    edit(client, csrf, [8700], intl="Core", note="class first")
+    assert view(db, [8700])[8700] == ("Core", auto[1], True, False, 44)
+    assert overrides(db)[8700]["type_label"] is None
 
-    edit(client, csrf, [7710], label=U19)
-    assert view(db, [7710])[7710] == ("Core", U19, True, True, 27)
+    edit(client, csrf, [8700], label=LABEL)
+    assert view(db, [8700])[8700] == ("Core", LABEL, True, True, 44)
 
-    edit(client, csrf, [7710], intl="restore")
-    assert view(db, [7710])[7710] == (auto[0], U19, False, True, 27)
-    assert overrides(db)[7710]["note"] == "class first"
+    edit(client, csrf, [8700], intl="restore")
+    assert view(db, [8700])[8700] == (auto[0], LABEL, False, True, 44)
+    assert overrides(db)[8700]["note"] == "class first"
 
-    edit(client, csrf, [7710], label="restore")
-    assert view(db, [7710])[7710] == auto
-    assert 7710 not in overrides(db)
+    edit(client, csrf, [8700], label="restore")
+    assert view(db, [8700])[8700] == auto
+    assert 8700 not in overrides(db)
 
 
 def test_label_only_follows_later_automatic_changes(client, db, csrf):
@@ -312,11 +324,11 @@ def test_pre_existing_override_fields_edited_independently(client, db, csrf):
 
 
 def test_restore_one_gender_independently(client, db, csrf):
-    edit(client, csrf, SHANGLUO, intl="Core", label=U19)
-    edit(client, csrf, [7709], intl="restore", label="restore")
-    state = view(db, SHANGLUO)
-    assert state[7709] == ("Ignore", "Continental Championships U22", False, False, 27)
-    assert state[7710] == ("Core", U19, True, True, 27)
+    edit(client, csrf, FISU, intl="Core", label=LABEL)
+    edit(client, csrf, [8699], intl="restore", label="restore")
+    state = view(db, FISU)
+    assert state[8699] == ("Ignore", "44", False, False, 44)
+    assert state[8700] == ("Core", LABEL, True, True, 44)
 
 
 def test_batch_with_mixed_existing_overrides(client, db, csrf):
@@ -339,18 +351,18 @@ def test_restore_field_without_override_is_a_no_op(client, db, csrf):
 
 
 def test_note_kept_when_blank_replaced_when_given_and_timestamp_only_on_change(client, db, csrf):
-    edit(client, csrf, [7709], intl="Core", note="first")
-    edit(client, csrf, [7709, 9001], label=U19, note="   ")
+    edit(client, csrf, [8699], intl="Core", note="first")
+    edit(client, csrf, [8699, 9001], label=LABEL, note="   ")
     rows = overrides(db)
-    assert rows[7709]["note"] == "first" and rows[9001]["note"] == "2025 correction"
+    assert rows[8699]["note"] == "first" and rows[9001]["note"] == "2025 correction"
 
-    ts = overrides(db)[7709]["updated_at"]
-    same = edit(client, csrf, [7709], intl="Core", label=U19)          # identical values
-    assert same["count"] == 0 and overrides(db)[7709]["updated_at"] == ts
+    ts = overrides(db)[8699]["updated_at"]
+    same = edit(client, csrf, [8699], intl="Core", label=LABEL)          # identical values
+    assert same["count"] == 0 and overrides(db)[8699]["updated_at"] == ts
 
-    edit(client, csrf, [7709], label="U19 Worlds", note="second")
-    row = overrides(db)[7709]
-    assert (row["international"], row["type_label"], row["note"]) == ("Core", "U19 Worlds", "second")
+    edit(client, csrf, [8699], label="University Worlds", note="second")
+    row = overrides(db)[8699]
+    assert (row["international"], row["type_label"], row["note"]) == ("Core", "University Worlds", "second")
     assert row["updated_at"] > ts
 
 
@@ -362,25 +374,25 @@ def test_shorthand_classification_from_issue_1_still_works(client, db, csrf):
 
 
 def test_reset_endpoint_restores_both_fields(client, db, csrf):
-    edit(client, csrf, SHANGLUO, intl="Core", label=U19)
-    resp = client.post("/stats/api/overrides/reset", json={"ids": [7709]}, headers=csrf)
+    edit(client, csrf, FISU, intl="Core", label=LABEL)
+    resp = client.post("/stats/api/overrides/reset", json={"ids": [8699]}, headers=csrf)
     assert resp.status_code == 200, resp.text
-    assert view(db, SHANGLUO)[7709] == ("Ignore", "Continental Championships U22", False, False, 27)
-    assert set(overrides(db)) == {7710, 9001}
+    assert view(db, FISU)[8699] == ("Ignore", "44", False, False, 44)
+    assert set(overrides(db)) == {8700, 9001}
 
 
 def test_reset_endpoint_without_override_rejects_whole_batch(client, db, csrf):
-    edit(client, csrf, [7709], label=U19)
-    resp = client.post("/stats/api/overrides/reset", json={"ids": [7709, 7710]}, headers=csrf)
+    edit(client, csrf, [8699], label=LABEL)
+    resp = client.post("/stats/api/overrides/reset", json={"ids": [8699, 8700]}, headers=csrf)
     assert resp.status_code == 422
-    assert resp.json()["detail"]["missing_ids"] == [7710]
-    assert overrides(db)[7709]["type_label"] == U19
+    assert resp.json()["detail"]["missing_ids"] == [8700]
+    assert overrides(db)[8699]["type_label"] == LABEL
 
 
 def test_repeated_tournament_import_preserves_both_kinds_of_corrections(client, db, csrf):
     import etl_tournaments
 
-    edit(client, csrf, SHANGLUO, intl="Core", label=U19)
+    edit(client, csrf, FISU, intl="Core", label=LABEL)
     edit(client, csrf, [7575], label="BPT Finals")
     edit(client, csrf, [8983], intl="Ignore")
     renamed = {no: {"name": TOURNAMENTS[no][1] + " (re-imported)"} for no in TOURNAMENTS}
@@ -389,8 +401,8 @@ def test_repeated_tournament_import_preserves_both_kinds_of_corrections(client, 
         with db:
             etl_tournaments.upsert_tournaments(db, tournament_rows(renamed))
         db.autocommit = True
-    state = view(db, [7709, 7710, 7575, 8983, 9001])
-    assert state[7709] == state[7710] == ("Core", U19, True, True, 27)
+    state = view(db, [8699, 8700, 7575, 8983, 9001])
+    assert state[8699] == state[8700] == ("Core", LABEL, True, True, 44)
     assert state[7575][:4] == ("Core", "BPT Finals", False, True)
     assert state[8983][:3] == ("Ignore", "Pro Tour –  Futures", True)
     assert state[9001][:3] == ("Zonal", "Pro Tour – Elite", True)
@@ -405,28 +417,28 @@ def listing(client, **params):
 
 
 def test_list_shows_type_label_and_separate_manual_indicators(client, db, csrf):
-    edit(client, csrf, [7709], label=U19, note="label only")
+    edit(client, csrf, [8699], label=LABEL, note="label only")
     edit(client, csrf, [7642], intl="Zonal")
-    rows = listing(client, season=2024)
-    t = rows[7709]
-    assert (t["type"], t["type_label"], t["type_label_auto"], t["type_label_overridden"]) == (27, U19, "Continental Championships U22", True)
+    rows = listing(client, season=2026)
+    t = rows[8699]
+    assert (t["type"], t["type_label"], t["type_label_auto"], t["type_label_overridden"]) == (44, LABEL, "44", True)
     assert (t["international"], t["international_auto"], t["international_overridden"]) == ("Ignore", "Ignore", False)
-    assert (t["override_international"], t["override_type_label"], t["note"], t["is_override"]) == (None, U19, "label only", True)
+    assert (t["override_international"], t["override_type_label"], t["note"], t["is_override"]) == (None, LABEL, "label only", True)
     p = rows[7642]
     assert (p["international"], p["international_auto"], p["international_overridden"], p["type_label_overridden"]) == ("Zonal", "Core", True, False)
 
 
 def test_list_filters(client, db, csrf):
-    edit(client, csrf, [7709], label=U19)            # label only
+    edit(client, csrf, [8699], label=LABEL)            # label only
     edit(client, csrf, [6930], intl="Ignore")        # classification only
 
     assert client.get("/stats/api/seasons").json() == {"seasons": [2026, 2025, 2024, 2023]}
-    assert set(listing(client, overridden="true")) == {7709, 6930, 9001}
+    assert set(listing(client, overridden="true")) == {8699, 6930, 9001}
     assert set(listing(client, season=2023, international="Core")) == {6931, 6790, 6791}
     assert set(listing(client, q="doha")) == {6930, 6931, 7575, 7576}
     assert set(listing(client, q="7642")) == {7642}
-    assert set(listing(client, q="U19")) == {7709, 7710}            # 7710 via its title, 7709 via title and label
-    assert set(listing(client, q="world championships u19")) == {7709}
+    assert set(listing(client, q="FISU")) == {8699, 8700}           # via title
+    assert set(listing(client, q="world university championships")) == {8699}   # label only ("Championship" in title)
     assert listing(client, q="100%") == {}                           # LIKE wildcards are escaped
     assert client.get("/stats/api/tournaments", params={"international": "Foo"}).status_code == 422
     counts = {no: (t["ranking_count"], t["match_count"]) for no, t in listing(client).items()}
@@ -465,26 +477,26 @@ def test_excel_export_reflects_defaults_and_corrections(client, db, csrf, tmp_pa
     assert t[7575]["international"] == "Core" and t[7575]["type_label"] == "Pro Tour – Finals"
     assert {r["no_tournament"] for r in values(before["cze_core_matches"], "no_tournament")} == {7642, 7575, 8983, 9002}
 
-    edit(client, csrf, SHANGLUO, intl="Core", label=U19)
+    edit(client, csrf, FISU, intl="Core", label=LABEL)
     edit(client, csrf, [8983, 8984], intl="Ignore")
     edit(client, csrf, [9002], label='=HYPERLINK("http://example.invalid","x")')
 
     after = run_export(tmp_path, "after.xlsx")
     t = {r["no_tournament"]: r for r in values(after["tournaments"], "no_tournament", "international", "type", "type_label")}
-    assert t[7709] == {"no_tournament": 7709, "international": "Core", "type": 27, "type_label": U19}
-    assert t[7710]["type_label"] == U19 and t[7710]["type"] == 27
-    assert t[9101]["type_label"] == "Continental Championships U22"
+    assert t[8699] == {"no_tournament": 8699, "international": "Core", "type": 44, "type_label": LABEL}
+    assert t[8700]["type_label"] == LABEL and t[8700]["type"] == 44
+    assert t[7709] == {"no_tournament": 7709, "international": "Core", "type": 27, "type_label": U19}   # default, no edit
     assert t[8983]["international"] == "Ignore"
 
     r = {(x["no_tournament"], x["team_fed_code"]): x for x in values(after["rankings"], "no_tournament", "team_fed_code", "international", "type_label")}
-    assert r[(7709, "CZE")]["international"] == "Core" and r[(7709, "CZE")]["type_label"] == U19
+    assert r[(8699, "CZE")]["international"] == "Core" and r[(8699, "CZE")]["type_label"] == LABEL
     m = {x["no_tournament"]: x for x in values(after["matches"], "no_tournament", "type_label")}
-    assert m[7709]["type_label"] == U19
+    assert m[8699]["type_label"] == LABEL
 
     core = values(after["cze_core_matches"], "no_tournament", "international", "type_label")
-    assert {x["no_tournament"] for x in core} == {7642, 7575, 7709, 9002}
+    assert {x["no_tournament"] for x in core} == {7642, 7575, 8699, 9002}
     assert all(x["international"] == "Core" for x in core)
-    assert {x["type_label"] for x in core if x["no_tournament"] == 7709} == {U19}
+    assert {x["type_label"] for x in core if x["no_tournament"] == 8699} == {LABEL}
 
     # A label starting with "=" stays plain text, never a formula.
     cell = next(row["type_label"] for row in after["tournaments"] if row["no_tournament"].value == 9002)

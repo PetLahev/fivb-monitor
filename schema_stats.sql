@@ -172,7 +172,8 @@ CROSS JOIN LATERAL (
       ) THEN 'Ignore'
 
       -- Always CORE: World-level / ProTour / Olympic Games (5) / Pro Tour Finals (54)
-      WHEN t.type IN (4, 5, 26, 51, 52, 53, 54) THEN 'Core'
+      -- / U18 (14, VIS "YouthWorldChamp") and U19 (27, VIS "WorldChampU19") World Championships
+      WHEN t.type IN (4, 5, 14, 26, 27, 51, 52, 53, 54) THEN 'Core'
 
       -- European Championships (Senior) ONLY when CEV
       WHEN t.type = 7
@@ -181,7 +182,7 @@ CROSS JOIN LATERAL (
         THEN 'Core'
 
       -- European continental youth ONLY when CEV (incl. U22 type=22)
-      WHEN t.type IN (22, 23, 24, 25, 27)
+      WHEN t.type IN (22, 23, 24, 25)
            AND t.organizer_type = 2
            AND t.organizer_code = 'CEV'
         THEN 'Core'
@@ -197,13 +198,14 @@ CROSS JOIN LATERAL (
       WHEN 5  THEN 'Olympic Games'
       WHEN 4  THEN 'World Championships (Senior)'
       WHEN 26 THEN 'World Championships U21'
+      WHEN 14 THEN 'World Championships U18'
       WHEN 7  THEN 'Continental Championships (Senior)'
       WHEN 34 THEN 'Zonal Tour / Zonal Championships'
       WHEN 22 THEN 'Continental Championships U22'
       WHEN 23 THEN 'Continental Championships U20'
       WHEN 24 THEN 'Continental Championships U18'
       WHEN 25 THEN 'Continental Championships U19'
-      WHEN 27 THEN 'Continental Championships U22'
+      WHEN 27 THEN 'World Championships U19'
       ELSE COALESCE(t.type::text, 'Unknown')
     END AS type_label_auto
 ) a
