@@ -32,25 +32,41 @@
 <script>
   const year=document.getElementById('year'), msg=document.getElementById('message'), logs=document.getElementById('logs');
   const all=document.getElementById('all'), exp=document.getElementById('export'), down=document.getElementById('download');
+  // Error responses may be plain text or HTML (e.g. "Internal Server Error" or a proxy page):
+  // never parse those as JSON and never show server-side details from 5xx responses.
+  const HTTP_MESSAGES={401:'Nejste přihlášeni. Obnovte stránku.',403:'Požadavek byl odmítnut. Obnovte stránku a zkuste to znovu.',404:'Nenalezeno.',409:'Import/export už běží.',422:'Neplatný požadavek.'};
+  class RequestError extends Error{}
+  async function errorMessage(response){
+    if(response.status>=500)return `Chyba serveru (HTTP ${response.status}). Zkuste to později, případně kontaktujte správce.`;
+    let detail=null;
+    if((response.headers.get('content-type')||'').includes('application/json')){
+      try{const body=await response.json();detail=typeof body.detail==='string'?body.detail:(body.detail&&typeof body.detail.message==='string'?body.detail.message:null);}catch(e){}
+    }
+    return detail||HTTP_MESSAGES[response.status]||`Požadavek selhal (HTTP ${response.status}).`;
+  }
+  async function request(url,options){
+    let response;
+    try{response=await fetch(url,options);}catch(e){throw new RequestError('Server není dostupný. Zkontrolujte připojení.');}
+    if(!response.ok)throw new RequestError(await errorMessage(response));
+    try{return await response.json();}catch(e){throw new RequestError('Server vrátil neočekávanou odpověď.');}
+  }
+  function describe(e){return e instanceof RequestError?e.message:'Neočekávaná chyba.';}
   async function start(mode){
     all.disabled=exp.disabled=true;down.hidden=true;
     try{
-      const response=await fetch('/stats/run',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content},body:JSON.stringify({year:Number(year.value),mode})});
-      if(!response.ok){const e=await response.json();throw Error(e.detail||response.statusText)}
+      await request('/stats/run',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':document.querySelector('meta[name="csrf-token"]').content},body:JSON.stringify({year:Number(year.value),mode})});
       await refresh();
-    }catch(e){msg.textContent='Chyba: '+e.message;all.disabled=exp.disabled=false;}
+    }catch(e){msg.textContent='Chyba: '+describe(e);all.disabled=exp.disabled=false;}
   }
   async function refresh(){
     try{
-      const response=await fetch('/stats/status',{cache:'no-store'});
-      if(!response.ok)throw Error(response.statusText);
-      const state=await response.json();
+      const state=await request('/stats/status',{cache:'no-store'});
       const content=(state.logs||[]).join('\n');
       if(logs.textContent!==content){logs.textContent=content||'Čekám na spuštění…';logs.scrollTop=logs.scrollHeight;}
       msg.textContent=state.running?`Pracuji: ${state.step} (rok ${state.year})`:state.error?`Chyba: ${state.error}`:state.result?`Hotovo: ${state.result}`:'Připraveno.';
       all.disabled=exp.disabled=Boolean(state.running);
       down.hidden=!state.result||Boolean(state.running);
-    }catch(e){msg.textContent='Nepodařilo se načíst stav: '+e.message;}
+    }catch(e){msg.textContent='Nepodařilo se načíst stav: '+describe(e);}
   }
   refresh();setInterval(refresh,2000);
 </script>

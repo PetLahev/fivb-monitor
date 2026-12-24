@@ -344,7 +344,7 @@ WHERE v.no_tournament = ANY(%s)
 _STATE_FIELDS = ("international", "international_overridden", "type_label", "type_label_overridden", "note")
 
 
-def _state(cur, ids: list[int]) -> dict[int, dict]:
+def _override_state(cur, ids: list[int]) -> dict[int, dict]:
     cur.execute(_STATE_SQL, (ids,))
     return {int(r["no_tournament"]): dict(r) for r in cur.fetchall()}
 
@@ -363,7 +363,7 @@ def _new_field(action: str, value: Optional[str], current: Optional[str]) -> Opt
 
 
 def _apply(cur, ids: list[int], intl: ClassificationChange, label: LabelChange, note: Optional[str]) -> list[dict]:
-    before = _state(cur, ids)
+    before = _override_state(cur, ids)
     upserts, deletes = [], []
     for i in ids:
         b = before[i]
@@ -395,7 +395,7 @@ def _apply(cur, ids: list[int], intl: ClassificationChange, label: LabelChange, 
             upserts,
             template="(%s, %s, %s, %s, now())",
         )
-    after = _state(cur, ids)
+    after = _override_state(cur, ids)
     changed = {u[0] for u in upserts} | set(deletes)
     return [
         {
