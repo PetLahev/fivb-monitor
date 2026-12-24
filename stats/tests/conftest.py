@@ -50,19 +50,22 @@ TOURNAMENTS = {
     6791: (2023, "Beach Pro Tour Finals 2022", 54, 8, 1, 1, "FIVB"),
     9001: (2025, "Elite16 Existing 2025 Correction", 51, 8, 0, 1, "FIVB"),
     9002: (2024, "Elite16 Unselected Neighbour", 51, 8, 0, 1, "FIVB"),
-    9101: (2024, "European Championships U22 Vienna", 27, 8, 0, 2, "CEV"),
-    9102: (2023, "Asian Youth Championships", 27, 8, 1, 2, "AVC"),
+    8699: (2026, "2026 FISU World University Championship", 44, 7, 0, 1, "FIVB"),
+    8700: (2026, "2026 FISU World University Championship", 44, 7, 1, 1, "FIVB"),
     9201: (2025, "Pro Tour Finals - cancelled", 54, 10, 0, 1, "FIVB"),
     9202: (2024, "Olympic Games - postponed", 5, 11, 1, 1, "FIVB"),
+    8162: (2026, "FIVB BVB U18 WCHs The Hague", 14, 7, 0, 1, "FIVB"),
+    8163: (2026, "FIVB BVB U18 WCHs The Hague", 14, 7, 1, 1, "FIVB"),
 }
 PARIS = [7642, 7643]
 SHANGLUO = [7709, 7710]
 DOHA = [6790, 6791, 6930, 6931, 7575, 7576]
-OTHER_TYPE_27 = [9101, 9102]
+FISU = [8699, 8700]   # no automatic rule: Ignore, label '44'
 CANCELLED = [9201, 9202]
+U18_WCH = [8162, 8163]
 PRE_EXISTING_OVERRIDE = (9001, "Zonal", "2025 correction")
 # Tournaments with a CZE team in the ranking and one match each (for export checks).
-WITH_CZE_DATA = [7642, 7575, 7709, 8983, 9002]
+WITH_CZE_DATA = [7642, 7575, 8699, 8983, 9002]
 
 
 def _require_db():

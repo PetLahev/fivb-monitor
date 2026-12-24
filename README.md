@@ -315,6 +315,17 @@ Installations created before issue #3 need `migrations/stats/001_type_label_over
 - **Database.** Run `psql "$DATABASE_URL_STATS" -v ON_ERROR_STOP=1 -f migrations/stats/001_type_label_overrides_rollback.sql` as the owner. It restores the previous table and view. **Manual labels are lost**, and rows that only corrected the label are deleted; classification corrections and notes stay. Roll back the code first.
 - **Full restore.** Restore from the dump if needed: `sudo -u postgres pg_restore --clean --if-exists -d fivb_stats < backup/<ts>/fivb_stats.dump`.
 
+### Youth World Championships (VIS types 14 and 27)
+
+VIS stores the FIVB U18 World Championships (e.g. `MU182025` Doha, `MU192026` The Hague) as type 14 `YouthWorldChamp`, which the default ETL filter used to skip, and the U19 World Championships (e.g. `MU192024` Shangluo) as type 27 `WorldChampU19`, which `v_tournament_class` treated as CEV continental youth (`Ignore`, label *Continental Championships U22*). Now `etl_tournaments.py` also fetches type 14, and both types are `Core` by default with the labels *World Championships U18* / *World Championships U19*. Existing manual corrections are kept and still win. Existing installations (after 001) run, as the table owner:
+
+```bash
+psql "$DATABASE_URL_STATS" -v ON_ERROR_STOP=1 -f migrations/stats/002_youth_world_champs.sql
+psql "$DATABASE_URL_STATS" -c "SELECT type, international, type_label, count(*) FROM v_tournament_class WHERE type IN (14, 27) GROUP BY 1, 2, 3 ORDER BY 1"
+```
+
+Then run *Import + Excel* for 2025 and 2026 (the type 14 tournaments are not in the database yet), and *Pouze Excel* for the seasons with U19 World Championships (2022, 2024). Rollback: `migrations/stats/002_youth_world_champs_rollback.sql` (view only, no data changes).
+
 **Tests** (need a disposable PostgreSQL database whose name contains `test`; it is wiped by the tests):
 
 ```powershell
