@@ -56,6 +56,10 @@ TOURNAMENTS = {
     9202: (2024, "Olympic Games - postponed", 5, 11, 1, 1, "FIVB"),
     8162: (2026, "FIVB BVB U18 WCHs The Hague", 14, 7, 0, 1, "FIVB"),
     8163: (2026, "FIVB BVB U18 WCHs The Hague", 14, 7, 1, 1, "FIVB"),
+    9530: (2026, "2026 Youth Olympic Games", 43, 7, 0, 1, ""),
+    9531: (2026, "2026 Youth Olympic Games", 43, 7, 1, 1, ""),
+    4613: (2018, "2018 Youth Olympic Games", 43, 7, 0, 3, ""),
+    4562: (2018, "ECVA YOG GIRL'S QUALIFICATION TOURNAMENT", 43, 7, 1, 2, "NORCECA"),
 }
 PARIS = [7642, 7643]
 SHANGLUO = [7709, 7710]
@@ -63,6 +67,8 @@ DOHA = [6790, 6791, 6930, 6931, 7575, 7576]
 FISU = [8699, 8700]   # no automatic rule: Ignore, label '44'
 CANCELLED = [9201, 9202]
 U18_WCH = [8162, 8163]
+YOUTH_OLYMPICS = [9530, 9531, 4613]   # organizer_type 1 (2026) and 3 (2018)
+YOG_QUALIFIER = 4562                  # type 43 too, but organised by a confederation
 PRE_EXISTING_OVERRIDE = (9001, "Zonal", "2025 correction")
 # Tournaments with a CZE team in the ranking and one match each (for export checks).
 WITH_CZE_DATA = [7642, 7575, 8699, 8983, 9002]

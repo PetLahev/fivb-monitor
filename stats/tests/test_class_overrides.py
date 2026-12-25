@@ -9,7 +9,7 @@ import pytest
 
 from conftest import (
     ADMIN_USER, CANCELLED, DOHA, FISU, PARIS, PRE_EXISTING_OVERRIDE, SHANGLUO,
-    STATS_DIR, TEST_DB_URL, TOURNAMENTS, U18_WCH, tournament_rows,
+    STATS_DIR, TEST_DB_URL, TOURNAMENTS, U18_WCH, YOG_QUALIFIER, YOUTH_OLYMPICS, tournament_rows,
 )
 
 U19 = "World Championships U19"
@@ -199,6 +199,13 @@ def test_default_for_u18_world_championships(db):
     state = view(db, U18_WCH)
     for no in U18_WCH:
         assert state[no] == ("Core", "World Championships U18", False, False, 14)
+
+
+def test_default_for_youth_olympic_games_but_not_qualifiers(db):
+    state = view(db, YOUTH_OLYMPICS + [YOG_QUALIFIER])
+    for no in YOUTH_OLYMPICS:
+        assert state[no] == ("Core", "Youth Olympic Games", False, False, 43)
+    assert state[YOG_QUALIFIER] == ("Ignore", "Youth Olympic Games", False, False, 43)
 
 
 def test_cancelled_and_postponed_stay_ignored(db):
@@ -424,7 +431,7 @@ def test_list_shows_type_label_and_separate_manual_indicators(client, db, csrf):
     assert (t["type"], t["type_label"], t["type_label_auto"], t["type_label_overridden"]) == (44, LABEL, "44", True)
     assert (t["international"], t["international_auto"], t["international_overridden"]) == ("Ignore", "Ignore", False)
     assert (t["override_international"], t["override_type_label"], t["note"], t["is_override"]) == (None, LABEL, "label only", True)
-    p = rows[7642]
+    p = listing(client, season=2024)[7642]
     assert (p["international"], p["international_auto"], p["international_overridden"], p["type_label_overridden"]) == ("Zonal", "Core", True, False)
 
 
@@ -432,7 +439,7 @@ def test_list_filters(client, db, csrf):
     edit(client, csrf, [8699], label=LABEL)            # label only
     edit(client, csrf, [6930], intl="Ignore")        # classification only
 
-    assert client.get("/stats/api/seasons").json() == {"seasons": [2026, 2025, 2024, 2023]}
+    assert client.get("/stats/api/seasons").json() == {"seasons": [2026, 2025, 2024, 2023, 2018]}
     assert set(listing(client, overridden="true")) == {8699, 6930, 9001}
     assert set(listing(client, season=2023, international="Core")) == {6931, 6790, 6791}
     assert set(listing(client, q="doha")) == {6930, 6931, 7575, 7576}
