@@ -175,6 +175,12 @@ CROSS JOIN LATERAL (
       -- / U18 (14, VIS "YouthWorldChamp") and U19 (27, VIS "WorldChampU19") World Championships
       WHEN t.type IN (4, 5, 14, 26, 27, 51, 52, 53, 54) THEN 'Core'
 
+      -- Youth Olympic Games (43), except qualifiers: VIS also files regional qualifiers
+      -- under type 43, organised by a confederation (organizer_type 2)
+      WHEN t.type = 43
+           AND t.organizer_type IS DISTINCT FROM 2
+        THEN 'Core'
+
       -- European Championships (Senior) ONLY when CEV
       WHEN t.type = 7
            AND t.organizer_type = 2
@@ -196,6 +202,7 @@ CROSS JOIN LATERAL (
       WHEN 53 THEN 'Pro Tour –  Futures'
       WHEN 54 THEN 'Pro Tour – Finals'
       WHEN 5  THEN 'Olympic Games'
+      WHEN 43 THEN 'Youth Olympic Games'
       WHEN 4  THEN 'World Championships (Senior)'
       WHEN 26 THEN 'World Championships U21'
       WHEN 14 THEN 'World Championships U18'

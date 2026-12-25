@@ -1,4 +1,5 @@
-"""migrations/stats/001_type_label_overrides.sql, 002_youth_world_champs.sql and their rollbacks.
+"""migrations/stats/001_type_label_overrides.sql, 002_youth_world_champs.sql,
+003_youth_olympic_games.sql and their rollbacks.
 
 Each test works in its own PostgreSQL schemas (mig_*), so the public schema used by
 the API tests is not touched. The pre-migration schema is the schema_stats.sql
@@ -19,6 +20,8 @@ MIGRATION = REPO_DIR / "migrations" / "stats" / "001_type_label_overrides.sql"
 ROLLBACK = REPO_DIR / "migrations" / "stats" / "001_type_label_overrides_rollback.sql"
 MIGRATION_002 = REPO_DIR / "migrations" / "stats" / "002_youth_world_champs.sql"
 ROLLBACK_002 = REPO_DIR / "migrations" / "stats" / "002_youth_world_champs_rollback.sql"
+MIGRATION_003 = REPO_DIR / "migrations" / "stats" / "003_youth_olympic_games.sql"
+ROLLBACK_003 = REPO_DIR / "migrations" / "stats" / "003_youth_olympic_games_rollback.sql"
 
 # Populated installation before the migration: classification overrides with notes,
 # including one that matches the new automatic default (it must not be removed).
@@ -31,6 +34,7 @@ SEED_TOURNAMENTS = [
     (9001, 2025, "Elite16", 51, 8),
     (9201, 2025, "Pro Tour Finals - cancelled", 54, 10),
     (8162, 2026, "FIVB BVB U18 WCHs The Hague", 14, 7),
+    (9530, 2026, "2026 Youth Olympic Games", 43, 7),
 ]
 SEED_OVERRIDES = [
     (7642, "Zonal", "conflicting manual override", "2025-10-01T08:00:00+00"),
@@ -138,8 +142,9 @@ def test_migration_twice_on_populated_install_preserves_corrections_and_matches_
     assert eff[7709] == ("Ignore", "Continental Championships U22")   # type 27 unchanged
     assert eff[8162] == ("Ignore", "14")                              # type 14 needs 002
 
-    # 001 + 002 give the same result as a fresh install from schema_stats.sql.
+    # 001 + 002 + 003 give the same result as a fresh install from schema_stats.sql.
     run_sql_file(conn, MIGRATION_002, "mig_old")
+    run_sql_file(conn, MIGRATION_003, "mig_old")
     migrated = shape(conn, "mig_old")
     run_sql_file(conn, NEW_SCHEMA, "mig_fresh")
     fresh = shape(conn, "mig_fresh")
@@ -169,6 +174,30 @@ def test_002_maps_youth_world_champs_and_rolls_back(conn):
     run_sql_file(conn, ROLLBACK_002, "mig_old")
     assert shape(conn, "mig_old") == after_001
     assert effective(conn, "mig_old") == eff_001
+    assert override_rows(conn, "mig_old") == rows
+
+
+def test_003_maps_youth_olympic_games_and_rolls_back(conn):
+    run_sql_file(conn, OLD_SCHEMA, "mig_old")
+    seed(conn, "mig_old")
+    run_sql_file(conn, MIGRATION, "mig_old")
+    run_sql_file(conn, MIGRATION_002, "mig_old")
+    after_002 = shape(conn, "mig_old")
+    eff_002 = effective(conn, "mig_old")
+    rows = override_rows(conn, "mig_old")
+    assert eff_002[9530] == ("Ignore", "43")
+
+    run_sql_file(conn, MIGRATION_003, "mig_old")
+    first = shape(conn, "mig_old")
+    run_sql_file(conn, MIGRATION_003, "mig_old")                      # repeatable
+    assert shape(conn, "mig_old") == first
+    assert first["view_columns"] == after_002["view_columns"]
+    assert effective(conn, "mig_old") == {**eff_002, 9530: ("Core", "Youth Olympic Games")}
+    assert override_rows(conn, "mig_old") == rows
+
+    run_sql_file(conn, ROLLBACK_003, "mig_old")
+    assert shape(conn, "mig_old") == after_002
+    assert effective(conn, "mig_old") == eff_002
     assert override_rows(conn, "mig_old") == rows
 
 

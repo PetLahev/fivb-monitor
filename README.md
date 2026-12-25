@@ -244,10 +244,12 @@ Automatic rules worth knowing (all others are unchanged):
 | --- | --- | --- |
 | 5 | Core | Olympic Games |
 | 54 | Core | Pro Tour – Finals |
-| 27 | Core only when organised by CEV, otherwise Ignore | Continental Championships U22 |
+| 14 | Core | World Championships U18 |
+| 27 | Core | World Championships U19 |
+| 43 | Core, except qualifiers organised by a confederation (Ignore) | Youth Olympic Games |
 | any, status 10 or 11 (cancelled / postponed) | Ignore | by type |
 
-VIS codes are not always consistent between seasons (for example, the 2024 U19 World Championships in Shangluo are type 27). Correct such tournaments manually rather than changing the rules.
+VIS codes are not always consistent between seasons. Correct individual misfiled tournaments manually rather than changing the rules.
 
 Open **https://fivb.cz/stats/tournaments** (link *Klasifikace turnajů* on `/stats`) to review and correct tournaments without SQL:
 
@@ -325,6 +327,16 @@ psql "$DATABASE_URL_STATS" -c "SELECT type, international, type_label, count(*) 
 ```
 
 Then run *Import + Excel* for 2025 and 2026 (the type 14 tournaments are not in the database yet), and *Pouze Excel* for the seasons with U19 World Championships (2022, 2024). Rollback: `migrations/stats/002_youth_world_champs_rollback.sql` (view only, no data changes).
+
+### Youth Olympic Games (VIS type 43)
+
+`etl_tournaments.py` fetches type 43 `YouthOlympicGames` (e.g. `MYOG2026` / `WYOG2026`), and `v_tournament_class` classifies it as `Core` with the label *Youth Olympic Games*. VIS files some regional qualifiers under the same type (e.g. NORCECA in 2018); those are organised by a confederation (`organizer_type` 2) and stay `Ignore`. Existing installations (after 002) run, as the table owner:
+
+```bash
+psql "$DATABASE_URL_STATS" -v ON_ERROR_STOP=1 -f migrations/stats/003_youth_olympic_games.sql
+```
+
+Then deploy the code and run *Import + Excel* for 2026. Rollback: `migrations/stats/003_youth_olympic_games_rollback.sql` (view only, no data changes).
 
 **Tests** (need a disposable PostgreSQL database whose name contains `test`; it is wiped by the tests):
 
